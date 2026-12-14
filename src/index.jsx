@@ -1,196 +1,114 @@
 import { h, render } from 'preact'
-import { useState, useCallback, useRef, useEffect } from 'preact/hooks'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'preact/hooks'
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+import * as C from './outline-core.js'
 
-function uid() {
-  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+// The outline rules (new lines, split, join, move, clones that share their lines,
+// marks, levels) live in outline-core.js, a copy of tools/more-outliner-core.js in
+// the rcn repo, so this item and the full MORE page behave the same way.
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+
+// ─── Caret helpers ───────────────────────────────────────────────────────────
+
+function textBefore(el) {
+  const sel = window.getSelection()
+  if (!sel.rangeCount) return ''
+  const r = document.createRange()
+  r.setStart(el, 0)
+  const c = sel.getRangeAt(0)
+  try { r.setEnd(c.startContainer, c.startOffset) } catch (e) { return '' }
+  return r.toString()
 }
-
-function stripHtml(html) {
-  const d = document.createElement('div')
-  d.innerHTML = html
-  return d.textContent || ''
+function textAfter(el) {
+  const sel = window.getSelection()
+  if (!sel.rangeCount) return ''
+  const c = sel.getRangeAt(0)
+  const r = document.createRange()
+  try { r.setStart(c.endContainer, c.endOffset) } catch (e) { return '' }
+  r.setEnd(el, el.childNodes.length)
+  return r.toString()
 }
-
-function cloneTree(nodes) {
-  return JSON.parse(JSON.stringify(nodes))
+function htmlOf(range) { const d = document.createElement('div'); d.appendChild(range.cloneContents()); return d.innerHTML }
+function splitHtml(el) {
+  const c = window.getSelection().getRangeAt(0)
+  const b = document.createRange(); b.setStart(el, 0); b.setEnd(c.startContainer, c.startOffset)
+  const a = document.createRange(); a.setStart(c.endContainer, c.endOffset); a.setEnd(el, el.childNodes.length)
+  return [htmlOf(b), htmlOf(a)]
 }
-
-// Walk tree and apply fn(node, parent, index) — returns new tree (immutable)
-function mapTree(nodes, fn, parent = null) {
-  return nodes.map((node, i) => {
-    const updated = fn({ ...node }, parent, i)
-    if (updated.children && updated.children.length) {
-      updated.children = mapTree(updated.children, fn, updated)
+function collapsed() { const s = window.getSelection(); return s.rangeCount && s.getRangeAt(0).collapsed }
+function setCaret(el, where) {
+  const sel = window.getSelection()
+  const r = document.createRange()
+  if (where === 'start') { r.setStart(el, 0); r.collapse(true) }
+  else if (typeof where !== 'number') { r.selectNodeContents(el); r.collapse(false) }
+  else {
+    let left = where, done = false
+    const walk = (node) => {
+      if (done) return
+      if (node.nodeType === 3) {
+        if (left <= node.textContent.length) { r.setStart(node, left); done = true; return }
+        left -= node.textContent.length
+      } else node.childNodes.forEach(walk)
     }
-    return updated
-  })
-}
-
-// Flatten tree to [{ node, parent, index, siblings }] in DFS order
-function flatten(nodes, parent = null, siblings = null) {
-  const result = []
-  const s = siblings || nodes
-  nodes.forEach((node, i) => {
-    result.push({ node, parent, index: i, siblings: s })
-    if (node.children && node.children.length) {
-      result.push(...flatten(node.children, node, node.children))
-    }
-  })
-  return result
-}
-
-// Find a node by id anywhere in the tree
-function findNode(nodes, id) {
-  for (const { node, parent, index, siblings } of flatten(nodes)) {
-    if (node.id === id) return { node, parent, index, siblings }
+    walk(el)
+    if (!done) { r.selectNodeContents(el); r.collapse(false) } else r.collapse(true)
   }
-  return null
+  sel.removeAllRanges(); sel.addRange(r)
 }
-
-// ─── Tree mutation helpers ───────────────────────────────────────────────────
-
-function updateNodeText(nodes, id, text) {
-  return mapTree(nodes, node => node.id === id ? { ...node, text } : node)
-}
-
-function deleteNode(nodes, id) {
-  const recurse = (arr) =>
-    arr.filter(n => n.id !== id).map(n => ({
-      ...n,
-      children: n.children ? recurse(n.children) : []
-    }))
-  return recurse(nodes)
-}
-
-function insertAfter(nodes, afterId, newNode) {
-  const recurse = (arr) => {
-    const out = []
-    for (const n of arr) {
-      out.push({ ...n, children: n.children ? recurse(n.children) : [] })
-      if (n.id === afterId) out.push(newNode)
-    }
-    return out
-  }
-  return recurse(nodes)
-}
-
-// Make node a child of its previous sibling
-function indentNode(nodes, id) {
-  const recurse = (arr) => {
-    const out = []
-    for (let i = 0; i < arr.length; i++) {
-      const n = { ...arr[i], children: arr[i].children ? recurse(arr[i].children) : [] }
-      if (arr[i].id === id && i > 0) {
-        // attach to previous sibling's children
-        const prev = out[out.length - 1]
-        out[out.length - 1] = {
-          ...prev,
-          children: [...(prev.children || []), n]
-        }
-      } else {
-        out.push(n)
-      }
-    }
-    return out
-  }
-  return recurse(nodes)
-}
-
-// Lift node out to parent's level (after parent)
-function outdentNode(nodes, id, rootNodes) {
-  let targetNode = null
-  let targetParentId = null
-
-  const removeFromParent = (arr, parentId) => {
-    return arr.map(n => {
-      const children = n.children || []
-      const idx = children.findIndex(c => c.id === id)
-      if (idx !== -1) {
-        targetNode = children[idx]
-        targetParentId = n.id
-        return { ...n, children: [...children.slice(0, idx), ...children.slice(idx + 1)] }
-      }
-      return { ...n, children: removeFromParent(children, n.id) }
-    })
-  }
-
-  let updated = removeFromParent(nodes)
-  if (!targetNode) return nodes
-
-  // Insert after targetParentId at the parent's parent level
-  const insertAfterParent = (arr) => {
-    const out = []
-    for (const n of arr) {
-      out.push({ ...n, children: n.children ? insertAfterParent(n.children) : [] })
-      if (n.id === targetParentId) out.push(targetNode)
-    }
-    return out
-  }
-
-  return insertAfterParent(updated)
-}
-
-function moveNode(nodes, id, direction) {
-  const recurse = (arr) => {
-    const idx = arr.findIndex(n => n.id === id)
-    if (idx !== -1) {
-      const out = arr.map(n => ({ ...n, children: n.children ? recurse(n.children) : [] }))
-      if (direction === 'up' && idx > 0) {
-        ;[out[idx - 1], out[idx]] = [out[idx], out[idx - 1]]
-      } else if (direction === 'down' && idx < out.length - 1) {
-        ;[out[idx], out[idx + 1]] = [out[idx + 1], out[idx]]
-      }
-      return out
-    }
-    return arr.map(n => ({ ...n, children: n.children ? recurse(n.children) : [] }))
-  }
-  return recurse(nodes)
-}
-
-function toggleExpand(expanded, id) {
-  const current = expanded[id] !== false
-  return { ...expanded, [id]: !current }
+function caretEdge(el, which) {
+  const sel = window.getSelection()
+  if (!sel.rangeCount) return true
+  const rects = sel.getRangeAt(0).getClientRects()
+  if (!rects.length) return true
+  const box = el.getBoundingClientRect()
+  const lh = parseFloat(getComputedStyle(el).lineHeight) || 20
+  const rc = which === 'top' ? rects[0] : rects[rects.length - 1]
+  return which === 'top' ? rc.top - box.top < lh * 0.9 : box.bottom - rc.bottom < lh * 0.9
 }
 
 // ─── Single node component ───────────────────────────────────────────────────
 
-function Node({ node, depth, expanded, onToggle, onSelect, onEdit, selectedId, editingId,
-                editRef, rowRef, onEditKeyDown, onRowKeyDown, onSave, readOnly }) {
-  const isExpanded = expanded[node.id] !== false
+function Node({ node, x }) {
+  const isExpanded = x.expanded[node.id] !== false
   const hasChildren = node.children && node.children.length > 0
-  const isEditing = editingId === node.id
-  const isSelected = selectedId === node.id && !isEditing
-
+  const isEditing = x.editingId === node.id
+  const isSelected = !isEditing && x.selected.includes(node.id)
+  const isClone = node.cloneId !== null && node.cloneId !== undefined
   return (
-    <div class="rcn-node" style={{ marginLeft: depth * 18 + 'px' }}>
+    <div class="rcn-node">
       <div
-        class={'rcn-node-row' + (isSelected ? ' rcn-node-selected' : '')}
+        class={'rcn-node-row' + (isSelected ? ' rcn-node-selected' : '') + (node.mark ? ' rcn-node-marked' : '')}
         tabIndex={isSelected ? 0 : -1}
-        ref={isSelected ? rowRef : null}
-        onClick={e => { e.stopPropagation(); onSelect(node.id) }}
-        onDblClick={e => { e.stopPropagation(); !readOnly && onEdit(node.id) }}
-        onKeyDown={e => !readOnly && onRowKeyDown(e, node)}
+        data-row-id={node.id}
+        onMouseDown={e => { if (!isEditing && (e.shiftKey || e.metaKey || e.ctrlKey)) e.preventDefault() }}
+        onClick={e => { e.stopPropagation(); if (!isEditing) x.onSelect(node.id, e.shiftKey ? 'range' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'one') }}
+        onDblClick={e => { e.stopPropagation(); x.onEdit(node.id) }}
+        onKeyDown={e => x.onRowKeyDown(e)}
       >
         <span
           class={'rcn-toggle' + (hasChildren ? '' : ' rcn-toggle-leaf')}
-          onClick={e => { e.stopPropagation(); hasChildren && onToggle(node.id) }}
+          onClick={e => { e.stopPropagation(); hasChildren && x.onToggle(node.id) }}
         >
           {hasChildren ? (isExpanded ? '▾' : '▸') : '·'}
         </span>
+        {node.mark && <span class="rcn-mark" title="Marked">✔</span>}
+        {isClone && <span class="rcn-clone" title="A clone: every copy shares these words and the lines under them. ⌥J goes to the next copy.">⚡</span>}
 
         {isEditing ? (
           <span
-            ref={editRef}
+            key={'edit-' + node.id}
+            ref={x.editRef}
             class="rcn-node-edit"
             contenteditable
+            data-edit-id={node.id}
             dangerouslySetInnerHTML={{ __html: node.text }}
-            onKeyDown={e => onEditKeyDown(e, node)}
-            onBlur={() => onSave(node.id, editRef.current ? editRef.current.innerHTML : node.text)}
+            onKeyDown={e => x.onEditKeyDown(e, node)}
+            onBlur={e => x.onBlurEdit(node.id, e.currentTarget.innerHTML)}
           />
         ) : (
           <span
+            key={'text-' + node.id}
             class="rcn-node-text"
             dangerouslySetInnerHTML={{ __html: node.text || '<em style="color:#aaa">empty</em>' }}
           />
@@ -199,25 +117,7 @@ function Node({ node, depth, expanded, onToggle, onSelect, onEdit, selectedId, e
 
       {hasChildren && isExpanded && (
         <div class="rcn-children">
-          {node.children.map(child => (
-            <Node
-              key={child.id}
-              node={child}
-              depth={0}
-              expanded={expanded}
-              onToggle={onToggle}
-              onSelect={onSelect}
-              onEdit={onEdit}
-              selectedId={selectedId}
-              editingId={editingId}
-              editRef={editRef}
-              rowRef={rowRef}
-              onEditKeyDown={onEditKeyDown}
-              onRowKeyDown={onRowKeyDown}
-              onSave={onSave}
-              readOnly={readOnly}
-            />
-          ))}
+          {node.children.map(child => <Node key={child.id} node={child} x={x} />)}
         </div>
       )}
     </div>
@@ -231,59 +131,47 @@ const MORE_URL = window.location.hostname === 'localhost'
   : 'https://marc.relocalizecreativity.net/assets/Drag/more-outliner.html'
 const WINDOW_NAME = 'rcn-outliner'
 
-// Ensure all nodes have cloneId: null so MORE doesn't flag them as clones
-function normalizeOutline(nodes) {
-  return (nodes || []).map(n => ({
-    cloneId: null,
-    comment: '',
-    ...n,
-    children: normalizeOutline(n.children)
-  }))
-}
-
 function OutlinerPlugin({ item, $item }) {
-  const [outline, setOutline] = useState(() => normalizeOutline(item.outline))
+  const [outline, setOutline] = useState(() => C.normalize(item.outline))
   const [title, setTitle] = useState(() => item.outlineTitle || '')
   const [expanded, setExpanded] = useState({})
-  const [selectedId, setSelectedId] = useState(null)
+  const [selected, setSelected] = useState([])
   const [editingId, setEditingId] = useState(null)
-  const [focusTick, setFocusTick] = useState(0)
   const [dirty, setDirty] = useState(false)
+  const [notice, setNotice] = useState('')
   const editRef = useRef(null)
-  const rowRef = useRef(null)
   const containerRef = useRef(null)
   const saveTimer = useRef(null)
   const $itemRef = useRef($item)
+  const anchorRef = useRef(null)
+  const endRef = useRef(null)
+  const focusReq = useRef(null) // { edit: id, caret } or { select: id }
+  const keyRef = useRef(null)
 
-  // Refs so window-level capture handler can see current state without stale closure
-  const outlineRef = useRef(outline)
-  const editingIdRef = useRef(editingId)
-  const selectedIdRef = useRef(selectedId)
-  const updateRef = useRef(null) // set after update is defined below
+  const say = (m) => { setNotice(m); setTimeout(() => setNotice(''), 3500) }
 
-  useEffect(() => { outlineRef.current = outline }, [outline])
-  useEffect(() => { editingIdRef.current = editingId }, [editingId])
-  useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
-
-  // Focus selected row when selectedId changes (and not editing)
-  useEffect(() => {
-    if (selectedId && !editingId && rowRef.current) {
-      rowRef.current.focus()
-    }
-  }, [selectedId, editingId])
-
-  // Focus edit span whenever editingId changes OR focusTick increments
-  useEffect(() => {
-    if (editingId && editRef.current) {
+  // After each change, put the cursor or the picked line where it belongs —
+  // straight after the update, before the next key can arrive.
+  useLayoutEffect(() => {
+    // A request waits until its line is on screen (a click and a double-click
+    // can both be in flight).
+    const req = focusReq.current
+    if (!req) return
+    if (req.edit != null) {
       const el = editRef.current
+      if (!el || el.dataset.editId !== String(req.edit)) return
+      focusReq.current = null
       el.focus()
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      range.collapse(false)
-      const sel = window.getSelection()
-      if (sel) { sel.removeAllRanges(); sel.addRange(range) }
+      setCaret(el, req.caret === undefined ? 'end' : req.caret)
+    } else if (req.select != null && containerRef.current) {
+      const row = containerRef.current.querySelector(`[data-row-id="${CSS.escape(String(req.select))}"]`)
+      if (!row) return
+      focusReq.current = null
+      row.focus()
+      // the line that was being typed in can take the focus with it as it closes
+      setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) row.focus() }, 0)
     }
-  }, [editingId, focusTick])
+  })
 
   // Debounced save via FedWiki's native pageHandler.put
   const persist = useCallback(() => {
@@ -298,171 +186,229 @@ function OutlinerPlugin({ item, $item }) {
     }, 600)
   }, [item])
 
-  const update = useCallback((newOutline, newTitle) => {
-    const t = newTitle !== undefined ? newTitle : title
-    setOutline(newOutline)
-    item.outline = newOutline
-    item.outlineTitle = t
+  const commit = (next) => {
+    if (!next || next === outline) return
+    setOutline(next)
+    item.outline = next
+    item.outlineTitle = title
     setDirty(true)
     persist()
-  }, [title, persist, item])
+  }
 
-  // Keep updateRef current so the window capture handler can call it
-  useEffect(() => { updateRef.current = update }, [update])
+  const editLine = (id, caret) => { setSelected([id]); setEditingId(id); focusReq.current = { edit: id, caret } }
+  const pickLines = (ids, end) => { setEditingId(null); setSelected(ids); focusReq.current = { select: end != null ? end : ids[ids.length - 1] } }
 
-  // Window-level capture handler: intercept Tab before browser moves focus.
-  // Handles Tab from BOTH edit mode (rcn-node-edit) and selected mode (rcn-node-row).
+  // The outline as it stands, with the line being typed in saved into it.
+  const current = () => {
+    if (editingId != null && editRef.current) return C.setText(outline, editingId, editRef.current.innerHTML)
+    return outline
+  }
+  const targets = () => editingId != null ? [editingId] : selected
+  const caretNow = () => editRef.current ? textBefore(editRef.current).length : 'end'
+
+  const vis = () => C.visibleIds(outline, expanded)
+
+  // Commands shared by typing and picked lines.
+  const run = (cmd) => {
+    const ids = targets()
+    if (!ids.length) return
+    const base = current()
+    const keep = () => { if (editingId != null) focusReq.current = { edit: editingId, caret: caretNow() }; else focusReq.current = { select: endRef.current || ids[ids.length - 1] } }
+    switch (cmd) {
+      case 'indent': keep(); commit(C.indent(base, ids)); setExpanded(e => { const n = { ...e }; ids.forEach(id => { const h = C.find(base, id); if (h && h.index > 0) n[h.siblings[h.index - 1].id] = true }); return n }); break
+      case 'outdent': keep(); commit(C.outdent(base, ids)); break
+      case 'up': keep(); commit(C.move(base, ids, 'up')); break
+      case 'down': keep(); commit(C.move(base, ids, 'down')); break
+      case 'promote': keep(); commit(C.promote(base, ids)); break
+      case 'mark': { keep(); const h = C.find(base, ids[0]); commit(C.setMarks(base, ids, h ? !h.node.mark : true)); break }
+      case 'clone': { const r = C.cloneLines(base, ids); if (r.refused) say('A clone cannot go inside a copy of itself.'); else { keep(); commit(r.tree); say('Clone made: change one copy and every copy changes.') } break }
+      case 'unclone': keep(); commit(C.unclone(base, ids)); break
+      case 'nextClone': {
+        const n = C.nextClone(base, ids[0])
+        if (!n) { say('This line is not a clone.'); break }
+        commit(base); setExpanded(e => C.reveal(base, e, [n])); editingId != null ? editLine(n, 'end') : pickLines([n])
+        break
+      }
+      case 'toggle': keep(); commit(base); setExpanded(e => { const n = { ...e }; ids.forEach(id => { n[id] = e[id] === false }); return n }); break
+      case 'remove': {
+        const v = vis(), i = v.indexOf(C.topmost(base, ids)[0])
+        const next = C.remove(base, ids)
+        commit(next)
+        const stay = v.slice(0, Math.max(0, i)).reverse().find(id => C.find(next, id))
+        if (stay) pickLines([stay]); else { setSelected([]); setEditingId(null) }
+        break
+      }
+      default: break
+    }
+  }
+
+  // ⌥ keys (Option on a Mac, Alt elsewhere): the MORE commands
+  const altKeys = (e) => {
+    if (!e.altKey || e.metaKey || e.ctrlKey) return false
+    const digit = /^Digit(\d)$/.exec(e.code)
+    if (digit) { setExpanded(C.expandToLevel(outline, +digit[1])); return true }
+    const map = { KeyP: 'promote', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', KeyU: 'unclone', Period: 'toggle' }
+    if (map[e.code]) { run(map[e.code]); return true }
+    return false
+  }
+  const modMove = (e) => e.shiftKey && (IS_MAC ? e.metaKey : e.ctrlKey)
+
+  // Keys while typing in a line
+  const onEditKeyDown = (e, node) => {
+    const el = editRef.current
+    if (!el) return
+    e.stopPropagation()
+    if (e.key === 'Tab') return // the window handler below takes Tab
+    if (altKeys(e)) { e.preventDefault(); return }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && modMove(e)) { e.preventDefault(); run(e.key === 'ArrowUp' ? 'up' : 'down'); return }
+    if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); document.execCommand('insertLineBreak'); return }
+    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault()
+      const [b, a] = splitHtml(el)
+      const r = C.split(C.setText(outline, node.id, el.innerHTML), node.id, b, a, expanded)
+      commit(r.tree)
+      if (r.above) editLine(node.id, 'start'); else editLine(r.id, 'start')
+      return
+    }
+    if (e.key === 'Backspace' && collapsed() && textBefore(el) === '') {
+      const empty = !C.plain(el.innerHTML).trim()
+      if (empty && !node.children.length) {
+        e.preventDefault()
+        const v = vis(), i = v.indexOf(node.id)
+        commit(C.remove(outline, [node.id]))
+        if (i > 0) editLine(v[i - 1], 'end'); else { setEditingId(null); setSelected([]) }
+        return
+      }
+      const r = C.joinUp(C.setText(outline, node.id, el.innerHTML), node.id, expanded)
+      if (r) { e.preventDefault(); commit(r.tree); editLine(r.id, r.caret) }
+      return
+    }
+    if (e.key === 'Delete' && collapsed() && textAfter(el) === '') {
+      const at = C.plain(el.innerHTML).length
+      const r = C.joinDown(C.setText(outline, node.id, el.innerHTML), node.id, expanded)
+      if (r) { e.preventDefault(); commit(r.tree); editLine(r.id, at) }
+      return
+    }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const up = e.key === 'ArrowUp'
+      if (!(e.metaKey || caretEdge(el, up ? 'top' : 'bottom'))) return
+      const v = vis(), i = v.indexOf(node.id), j = up ? i - 1 : i + 1
+      if (e.shiftKey) {
+        e.preventDefault(); commit(C.setText(outline, node.id, el.innerHTML))
+        const row = el.closest('.rcn-node-row')
+        if (row) row.focus()
+        anchorRef.current = node.id
+        const other = j >= 0 && j < v.length ? v[j] : node.id
+        endRef.current = other
+        pickLines(other === node.id ? [node.id] : (up ? [other, node.id] : [node.id, other]), other)
+        return
+      }
+      if (j < 0 || j >= v.length) return
+      e.preventDefault()
+      commit(C.setText(outline, node.id, el.innerHTML))
+      editLine(v[j], up ? 'end' : 'start')
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      commit(C.setText(outline, node.id, el.innerHTML))
+      const row = el.closest('.rcn-node-row')
+      if (row) row.focus() // hand the keys to the line itself before its typing box closes
+      anchorRef.current = node.id; endRef.current = node.id
+      pickLines([node.id])
+    }
+  }
+
+  // Keys while whole lines are picked
+  const onRowKeyDown = (e) => {
+    if (editingId != null || !selected.length) return
+    if (e.key === 'Tab') return
+    e.stopPropagation()
+    if (altKeys(e)) { e.preventDefault(); return }
+    const v = vis()
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && modMove(e)) { e.preventDefault(); run(e.key === 'ArrowUp' ? 'up' : 'down'); return }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      const end = endRef.current != null && selected.includes(endRef.current) ? endRef.current : selected[selected.length - 1]
+      const j = Math.min(v.length - 1, Math.max(0, v.indexOf(end) + (e.key === 'ArrowUp' ? -1 : 1)))
+      endRef.current = v[j]
+      if (e.shiftKey) {
+        const a = v.indexOf(anchorRef.current != null && v.includes(anchorRef.current) ? anchorRef.current : selected[0])
+        pickLines(v.slice(Math.min(a, j), Math.max(a, j) + 1), v[j])
+      } else { anchorRef.current = v[j]; pickLines([v[j]]) }
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); editLine(selected[0], 'end'); return }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); run('remove'); return }
+    if (e.key === 'Escape') { e.preventDefault(); setSelected([]); return }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // typing on a picked line starts editing it, adding to its end
+      e.preventDefault()
+      const ch = e.key
+      editLine(selected[0], 'end')
+      setTimeout(() => document.execCommand('insertText', false, ch), 0)
+    }
+  }
+
+  keyRef.current = { run, editingId, selected, containerRef, outline }
+
+  // Window-level capture handler: Tab must be caught before the browser moves focus.
   useEffect(() => {
     const onCapture = (e) => {
       if (e.key !== 'Tab') return
+      const k = keyRef.current
       const active = document.activeElement
-      const inEdit = active && active.classList.contains('rcn-node-edit')
-      const inRow = active && active.classList.contains('rcn-node-row')
-      // Also handle Tab when a node is selected but focus drifted to another element
-      // inside the plugin (timing gap between click and useEffect focusing the row)
-      const inPlugin = containerRef.current && containerRef.current.contains(active)
-      const hasSelected = !!selectedIdRef.current && !editingIdRef.current && inPlugin
-      if (!inEdit && !inRow && !hasSelected) return
-
+      if (!k.containerRef.current || !k.containerRef.current.contains(active)) return
+      if (k.editingId == null && !k.selected.length) return
       e.preventDefault()
       e.stopImmediatePropagation()
-
-      const nodeId = inEdit ? editingIdRef.current : selectedIdRef.current
-      if (!nodeId) return
-      const currentOutline = outlineRef.current
-      const html = inEdit ? active.innerHTML : null
-      const saved = html !== null ? updateNodeText(currentOutline, nodeId, html) : currentOutline
-      const newOutline = e.shiftKey ? outdentNode(saved, nodeId) : indentNode(saved, nodeId)
-      updateRef.current(newOutline)
-      if (inEdit) {
-        setEditingId(nodeId)
-        setFocusTick(t => t + 1)
-      } else {
-        setSelectedId(nodeId)
-        setFocusTick(t => t + 1)
-      }
+      k.run(e.shiftKey ? 'outdent' : 'indent')
     }
     window.addEventListener('keydown', onCapture, { capture: true })
     return () => window.removeEventListener('keydown', onCapture, { capture: true })
-  }, []) // empty deps — all state accessed via refs
-
-  const handleToggle = useCallback(id => {
-    setExpanded(prev => toggleExpand(prev, id))
   }, [])
 
-  const handleSelect = useCallback(id => {
-    if (editingId) return // don't change selection while editing
-    setSelectedId(id)
-  }, [editingId])
+  const onSelect = (id, how) => {
+    const v = vis()
+    if (how === 'range' && anchorRef.current != null && v.includes(anchorRef.current)) {
+      const a = v.indexOf(anchorRef.current), b = v.indexOf(id)
+      pickLines(v.slice(Math.min(a, b), Math.max(a, b) + 1), id)
+    } else if (how === 'toggle') {
+      const next = selected.includes(id) ? selected.filter(s => s !== id) : selected.concat([id])
+      anchorRef.current = id
+      pickLines(next.length ? next : [id], id)
+    } else { anchorRef.current = id; pickLines([id], id) }
+    endRef.current = id
+  }
 
-  const handleEdit = useCallback(id => {
-    setSelectedId(id)
-    setEditingId(id)
-  }, [])
+  const onBlurEdit = (id, html) => {
+    // leaving the line (clicking elsewhere): keep the words, stop editing.
+    // keyRef holds the newest state, so a blur that comes from our own key
+    // handling (the line was split, joined or moved) is ignored.
+    const k = keyRef.current
+    if (k.editingId !== id) return
+    const hit = C.find(k.outline, id)
+    if (!hit || hit.node.text === html) { setTimeout(() => { if (!(editRef.current && document.activeElement === editRef.current)) setEditingId(cur => cur === id ? null : cur) }, 0); return }
+    const next = C.setText(k.outline, id, html)
+    setTimeout(() => {
+      if (editRef.current && document.activeElement === editRef.current) return
+      setEditingId(cur => cur === id ? null : cur)
+    }, 0)
+    commit(next)
+  }
 
-  // Keys that work when a row is selected (not in edit mode)
-  const handleRowKeyDown = useCallback((e, node) => {
-    // Tab handled by window capture — skip
-    if (e.key === 'Tab') return
-    e.stopPropagation()
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      // Enter from selected: add sibling below
-      const newNode = { id: uid(), text: '', cloneId: null, comment: '', children: [] }
-      const newOutline = insertAfter(outline, node.id, newNode)
-      setSelectedId(newNode.id)
-      setEditingId(newNode.id)
-      update(newOutline)
-    } else if (e.key === 'Delete' || (e.key === 'Backspace')) {
-      e.preventDefault()
-      const flat = flatten(outline)
-      const idx = flat.findIndex(f => f.node.id === node.id)
-      const prevId = idx > 0 ? flat[idx - 1].node.id : null
-      const newOutline = deleteNode(outline, node.id)
-      setSelectedId(prevId)
-      setEditingId(null)
-      update(newOutline)
-    } else if (e.key === 'F2') {
-      e.preventDefault()
-      handleEdit(node.id)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      const flat = flatten(outline)
-      const idx = flat.findIndex(f => f.node.id === node.id)
-      if (idx > 0) setSelectedId(flat[idx - 1].node.id)
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      const flat = flatten(outline)
-      const idx = flat.findIndex(f => f.node.id === node.id)
-      if (idx < flat.length - 1) setSelectedId(flat[idx + 1].node.id)
-    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-      // Printable character: jump into edit mode, start with that character
-      e.preventDefault()
-      setEditingId(node.id)
-      // Set text to just this character after re-render (via a brief timeout)
-      setTimeout(() => {
-        if (editRef.current) {
-          editRef.current.textContent = e.key
-          editRef.current.focus()
-          const range = document.createRange()
-          range.selectNodeContents(editRef.current)
-          range.collapse(false)
-          const sel = window.getSelection()
-          if (sel) { sel.removeAllRanges(); sel.addRange(range) }
-        }
-      }, 0)
-    }
-  }, [outline, update, handleEdit])
-
-  const handleSave = useCallback((id, html) => {
-    const newOutline = updateNodeText(outline, id, html)
-    setEditingId(null)
-    setSelectedId(id) // stay selected after saving
-    update(newOutline)
-  }, [outline, update])
-
-  const handleKeyDown = useCallback((e, node) => {
-    // Tab is handled by the window capture handler above — skip it here
-    if (e.key === 'Tab') return
-    e.stopPropagation()
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      const html = editRef.current ? editRef.current.innerHTML : node.text
-      const saved = updateNodeText(outline, node.id, html)
-      const newNode = { id: uid(), text: '', cloneId: null, comment: '', children: [] }
-      const newOutline = insertAfter(saved, node.id, newNode)
-      setEditingId(newNode.id)
-      update(newOutline)
-    } else if (e.key === 'Backspace') {
-      const content = editRef.current ? editRef.current.textContent : ''
-      if (content === '') {
-        e.preventDefault()
-        const flat = flatten(outline)
-        const idx = flat.findIndex(f => f.node.id === node.id)
-        const prevId = idx > 0 ? flat[idx - 1].node.id : null
-        const newOutline = deleteNode(outline, node.id)
-        setEditingId(prevId)
-        update(newOutline)
-      }
-    } else if (e.key === 'Escape') {
-      setEditingId(null)
-      setSelectedId(node.id) // back to selected
-    }
-  }, [outline, update])
-
-  const handleAddRoot = useCallback(() => {
-    const newNode = { id: uid(), text: '', cloneId: null, comment: '', children: [] }
-    const newOutline = [...outline, newNode]
-    setEditingId(newNode.id)
-    update(newOutline)
-  }, [outline, update])
+  const handleAddRoot = () => {
+    const r = C.newLineAtEnd(current(), '')
+    commit(r.tree)
+    editLine(r.id, 'end')
+  }
 
   // Listen for round-trip from MORE popup
   useEffect(() => {
     const handler = (event) => {
       if (!event.data || event.data.toolType !== 'rcn-outliner') return
       if (event.data.action === 'saveOutline') {
-        const newOutline = event.data.outline || []
+        const newOutline = C.normalize(event.data.outline || [])
         const newTitle = event.data.title || ''
         setOutline(newOutline)
         setTitle(newTitle)
@@ -478,17 +424,19 @@ function OutlinerPlugin({ item, $item }) {
   const openInMore = useCallback(() => {
     const popup = window.open(MORE_URL, WINDOW_NAME, 'popup,height=820,width=1440')
     if (popup) popup.focus()
-    // MORE will fire outlinerReady; the global listener in the old plugin handled this.
-    // We expose pendingItem on the window so the global listener can find it.
+    // MORE fires outlinerReady; the global listener below answers it with this item.
     window._rcnOutlinerPending = { item, $item: $itemRef.current }
   }, [item])
 
   const isEmpty = !outline || outline.length === 0
+  const x = { expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
+    onSelect, onEdit: id => editLine(id, 'end'), onEditKeyDown, onRowKeyDown, onBlurEdit }
 
   return (
     <div class="rcn-outliner-root" ref={containerRef}>
       <div class="rcn-outliner-toolbar">
         <span class="rcn-outliner-title">{title || 'Outline'}</span>
+        {notice && <span class="rcn-notice">{notice}</span>}
         <button class="rcn-tb-btn" onClick={openInMore} title="Open full MORE Outliner">MORE ↗</button>
       </div>
 
@@ -499,30 +447,13 @@ function OutlinerPlugin({ item, $item }) {
         </div>
       ) : (
         <div class="rcn-outliner-tree">
-          {outline.map(node => (
-            <Node
-              key={node.id}
-              node={node}
-              depth={0}
-              expanded={expanded}
-              onToggle={handleToggle}
-              onSelect={handleSelect}
-              onEdit={handleEdit}
-              selectedId={selectedId}
-              editingId={editingId}
-              editRef={editRef}
-              rowRef={rowRef}
-              onEditKeyDown={handleKeyDown}
-              onRowKeyDown={handleRowKeyDown}
-              onSave={handleSave}
-              readOnly={false}
-            />
-          ))}
+          {outline.map(node => <Node key={node.id} node={node} x={x} />)}
         </div>
       )}
 
       <div class="rcn-outliner-footer">
         <button class="rcn-tb-btn" onClick={handleAddRoot}>+ Root</button>
+        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Esc picks the line, Shift+↑↓ picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥M mark · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
         {dirty && <span class="rcn-saved-badge">✓</span>}
       </div>
     </div>
@@ -617,6 +548,11 @@ const CSS = `
   border-top: 1px solid #e0e0e0;
 }
 .rcn-saved-badge { font-size: 11px; color: #4a9; }
+.rcn-node-marked .rcn-node-text { background: rgba(250, 204, 21, 0.2); }
+.rcn-mark { color: #15803d; font-size: 11px; font-weight: bold; }
+.rcn-clone { color: #7c3aed; font-size: 11px; }
+.rcn-notice { font-size: 11px; color: #92400e; background: #fff7ed; padding: 0 5px; border-radius: 3px; }
+.rcn-keys-hint { font-size: 11px; color: #888; cursor: help; margin-left: auto; }
 `
 
 // ─── Plugin API ───────────────────────────────────────────────────────────────
@@ -677,7 +613,7 @@ if (typeof window !== 'undefined') {
       $item.on('dblclick', e => e.stopPropagation())
       // Stop Tab/Enter/Backspace from reaching FedWiki's document-level handlers
       $item.on('keydown', e => {
-        if ($item.find('.rcn-node-edit').length > 0) e.stopPropagation()
+        if ($item.find('.rcn-node-edit, .rcn-node-selected').length > 0) e.stopPropagation()
       })
     }
   }

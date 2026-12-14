@@ -130,13 +130,15 @@ const MORE_URL = window.location.hostname === 'localhost'
   ? 'http://localhost:8765/tools/more-outliner.html'
   : 'https://marc.relocalizecreativity.net/assets/Drag/more-outliner.html'
 const WINDOW_NAME = 'rcn-outliner'
+// Items just made from the + menu, which open with the cursor in their first line.
+const startTyping = new Set()
 
 function OutlinerPlugin({ item, $item }) {
   const [outline, setOutline] = useState(() => C.normalize(item.outline))
   const [title, setTitle] = useState(() => item.outlineTitle || '')
   const [expanded, setExpanded] = useState({})
   const [selected, setSelected] = useState([])
-  const [editingId, setEditingId] = useState(null)
+  const [editingId, setEditingId] = useState(() => startTyping.has(item.id) && item.outline && item.outline[0] ? item.outline[0].id : null)
   const [dirty, setDirty] = useState(false)
   const [notice, setNotice] = useState('')
   const editRef = useRef(null)
@@ -146,6 +148,10 @@ function OutlinerPlugin({ item, $item }) {
   const anchorRef = useRef(null)
   const endRef = useRef(null)
   const focusReq = useRef(null) // { edit: id, caret } or { select: id }
+  if (startTyping.has(item.id) && editingId != null && !focusReq.current) {
+    startTyping.delete(item.id)
+    focusReq.current = { edit: editingId, caret: 'end' }
+  }
   const keyRef = useRef(null)
 
   const say = (m) => { setNotice(m); setTimeout(() => setNotice(''), 3500) }
@@ -163,13 +169,23 @@ function OutlinerPlugin({ item, $item }) {
       focusReq.current = null
       el.focus()
       setCaret(el, req.caret === undefined ? 'end' : req.caret)
-    } else if (req.select != null && containerRef.current) {
-      const row = containerRef.current.querySelector(`[data-row-id="${CSS.escape(String(req.select))}"]`)
+    } else if (req.select != null) {
+      // Look in the item as it is on the page: the wiki can draw an item more than once,
+      // and an earlier drawing's container is no longer on the page.
+      const sel = `[data-row-id="${window.CSS.escape(String(req.select))}"]`
+      const scopes = [containerRef.current, $item && $item[0]].filter(Boolean)
+      const row = scopes.map(el => el.querySelector(sel)).find(r => r && r.isConnected)
       if (!row) return
       focusReq.current = null
       row.focus()
       // the line that was being typed in can take the focus with it as it closes
-      setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) row.focus() }, 0)
+      // and the wiki focuses its page after a click on it, so take the keys back if they went elsewhere.
+      const back = () => {
+        const a = document.activeElement
+        if (row.isConnected && (!a || a === document.body || !row.closest('.rcn-outliner-root').contains(a))
+            && (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) row.focus()
+      }
+      setTimeout(back, 0); setTimeout(back, 120)
     }
   })
 
@@ -606,6 +622,20 @@ if (typeof window !== 'undefined') {
         <OutlinerPlugin item={item} $item={$item} />,
         container
       )
+    },
+    // Choosing Rcnoutliner from the + menu. Without an editor FedWiki opens an empty text
+    // box, and an item left empty is deleted when you click away, so a new outline vanished.
+    // Now the outline is made at once, with one empty line to type in. The factory item is
+    // already in the page's history, so this is an edit (factory to rcnoutliner).
+    editor($item, item) {
+      item.type = 'rcnoutliner'
+      item.text = item.text || ''
+      item.outline = [C.blank()]
+      startTyping.add(item.id)
+      const $page = $item.parents('.page:first')
+      $item.empty()
+      wiki.doPlugin($item, item)
+      wiki.pageHandler.put($page, { type: 'edit', id: item.id, item })
     },
     bind($item, item) {
       aboutMark($item, 'rcnoutliner')

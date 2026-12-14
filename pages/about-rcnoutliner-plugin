@@ -4,7 +4,7 @@
     {
       "type": "paragraph",
       "id": "c7e4a913f2b8d046",
-      "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Create, edit, indent, and reorder nodes inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
+      "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
     },
     {
       "type": "paragraph",
@@ -154,6 +154,16 @@
         "text": "Developed by Marc Pierson with Claude Sonnet 4.6, and in December 2026 with Claude Opus 5.5 (Anthropic), for the ReLocalize Creativity Network. Source: [https://github.com/marpie1/wiki-plugin-rcnoutliner GitHub]. Published on npm as wiki-plugin-rcnoutliner."
       },
       "date": 1797272120262
+    },
+    {
+      "type": "edit",
+      "id": "c7e4a913f2b8d046",
+      "item": {
+        "type": "paragraph",
+        "id": "c7e4a913f2b8d046",
+        "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
+      },
+      "date": 1797275998994
     }
   ]
 }

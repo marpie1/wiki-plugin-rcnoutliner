@@ -443,6 +443,17 @@ function OutlinerPlugin({ item, $item }) {
     endRef.current = id
   }
 
+  // + Comment: open the line's comment to write in: a new empty one, or the one it has (shown again if hidden).
+  const addComment = () => {
+    const ids = targets()
+    if (!ids.length) { say('Click a line first, then + Comment.'); return }
+    const base = current()
+    const h = C.find(base, ids[0])
+    if (!h) return
+    commit(h.node.commentHidden ? C.setFields(base, ids[0], { commentHidden: false }) : base)
+    setEditingId(null); setSelected([ids[0]]); setShowComments(true); setCommentEdit(ids[0])
+  }
+
   const onBlurEdit = (id, html) => {
     // leaving the line (clicking elsewhere): keep the words, stop editing.
     // keyRef holds the newest state, so a blur that comes from our own key
@@ -525,6 +536,9 @@ function OutlinerPlugin({ item, $item }) {
 
       <div class="rcn-outliner-footer">
         <button class="rcn-tb-btn" onClick={handleAddRoot}>+ Root</button>
+        <button class="rcn-tb-btn" title="Write a comment on the line you are in or have picked (⌥C)"
+          onMouseDown={e => e.preventDefault() /* keep the line you are in */}
+          onClick={addComment}>+ Comment</button>
         <button class="rcn-tb-btn" onClick={() => setShowComments(v => !v)} title="Show or hide every comment in this outline (⌥C hides or shows one, or adds one)">{showComments ? 'Hide comments' : 'Show comments'}</button>
         <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Click the words to type there · Esc picks the whole line, Shift+↑↓ or Shift-click picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥C comment (add, hide, show) · click a comment to change it · ⌥M mark · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
         {dirty && <span class="rcn-saved-badge">✓</span>}

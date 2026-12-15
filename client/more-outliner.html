@@ -15,21 +15,32 @@
         }
         body { font-family: 'IBM Plex Mono', monospace; background: var(--bg-primary); color: var(--text-primary); line-height: 1.6; }
         .app-container { min-height: 100vh; display: flex; flex-direction: column; }
-        .header { background: var(--bg-secondary); border-bottom: 3px solid var(--accent); padding: 0.75rem 2rem 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; position: sticky; top: 0; z-index: 100; box-shadow: 0 4px 12px var(--shadow); }
-        .header-top { display: flex; align-items: center; gap: 1rem; }
-        .logo { font-family: 'Playfair Display', serif; font-size: 1.75rem; font-weight: 700; color: var(--accent); flex-shrink: 0; white-space: nowrap; }
+        .header { background: var(--bg-secondary); border-bottom: 2px solid var(--accent); padding: 0.3rem 1rem; display: flex; flex-direction: column; gap: 0.3rem; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 6px var(--shadow); }
+        .header-top { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+        .logo { font-family: 'Playfair Display', serif; font-size: 1.2rem; font-weight: 700; color: var(--accent); flex-shrink: 0; white-space: nowrap; }
         .toolbar { display: flex; gap: 0.5rem; flex-wrap: wrap; }
         .btn { background: var(--node-bg); border: 2px solid var(--border); color: var(--text-primary); padding: 0.5rem 1rem; font-size: 0.85rem; cursor: pointer; transition: all 0.2s; font-weight: 600; text-transform: uppercase; }
         .btn:hover:not(:disabled) { background: var(--accent); color: white; border-color: var(--accent); transform: translateY(-1px); }
         .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-        .main-content { flex: 1; display: grid; grid-template-columns: 280px 1fr; }
-        .sidebar { background: var(--bg-secondary); border-right: 2px solid var(--border); padding: 2rem 1.5rem; overflow-y: auto; }
-        .sidebar h3 { font-family: 'Playfair Display', serif; font-size: 1.1rem; margin-bottom: 0.8rem; color: var(--accent); }
-        .sidebar-section { margin-bottom: 1.5rem; }
-        .style-option { padding: 0.6rem; margin-bottom: 0.4rem; background: var(--node-bg); border: 2px solid var(--border); cursor: pointer; font-size: 0.8rem; transition: all 0.2s; }
+        .main-content { flex: 1; display: grid; grid-template-columns: 236px 1fr; align-items: start; }
+        .main-content.menu-closed { grid-template-columns: 1fr; }
+        .menu-toggle { background: var(--accent); color: white; border: none; padding: 0.25rem 0.6rem; font-family: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+        .menu-toggle:hover { background: var(--accent-light); }
+        /* Menu buttons in the left side: small, several to a row. */
+        .side-tools { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
+        .sidebar .side-tools .btn { padding: 0.2rem 0.45rem; font-size: 0.7rem; text-transform: none; border-width: 1px; }
+        .sidebar .side-tools .btn:hover:not(:disabled) { transform: none; }
+        .sidebar .side-tools .btn-format { min-width: 1.7rem; font-size: 0.85rem; }
+        .sidebar .side-tools .levels { margin: 0; }
+        .header .btn { padding: 0.2rem 0.5rem; font-size: 0.75rem; border-width: 1px; }
+        .sidebar { background: var(--bg-secondary); border-right: 2px solid var(--border); padding: 0.75rem 0.7rem; overflow-y: auto; position: sticky; top: 2.6rem; max-height: calc(100vh - 2.6rem); }
+        .sidebar[hidden] { display: none; }
+        .sidebar h3 { font-family: 'Playfair Display', serif; font-size: 0.9rem; margin-bottom: 0.35rem; color: var(--accent); }
+        .sidebar-section { margin-bottom: 0.9rem; }
+        .style-option { padding: 0.3rem 0.5rem; margin-bottom: 0.25rem; background: var(--node-bg); border: 2px solid var(--border); cursor: pointer; font-size: 0.8rem; transition: all 0.2s; }
         .style-option:hover { border-color: var(--accent); transform: translateX(4px); }
         .style-option.active { background: var(--accent-light); color: white; border-color: var(--accent); }
-        .editor-area { padding: 3rem; overflow-y: auto; background: linear-gradient(135deg, var(--bg-primary) 0%, #fdfcf9 100%); position: relative; }
+        .editor-area { padding: 1.5rem; overflow-y: auto; background: linear-gradient(135deg, var(--bg-primary) 0%, #fdfcf9 100%); position: relative; }
         .outline-container { max-width: 900px; margin: 0 auto; background: var(--node-bg); padding: 2.5rem; box-shadow: 0 8px 32px var(--shadow); border: 3px solid var(--border); min-height: 400px; }
         
         .title-line {
@@ -82,12 +93,23 @@
         
         .drop-zone-end { min-height: 50px; border: 3px dashed var(--border); margin-top: 2rem; display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 0.9rem; transition: all 0.3s; }
         .drop-zone-end.drag-over { border-color: #8b5cf6; background: rgba(139, 92, 246, 0.1); color: #8b5cf6; font-weight: 600; }
-        .outline-node { margin: 0.75rem 0; padding-left: calc(var(--depth, 0) * 2.5rem); position: relative; }
+        .outline-node { margin: 0.75rem 0; position: relative; }
+        /* A child line starts where its parent's words start (as in MORE 3): the indent is the parent's label column,
+           its open/close square and the gaps, set on each line from these sizes. */
+        .outline-container { --btnw: 24px; --gutgap: 0.25rem; --linegap: 0.5rem; --inset: calc(2px + 0.5rem); --tfs: 1rem; --tlh: 1.5; --tpt: 0.5rem; }
+        .outline-container.spacing-tight { --btnw: 14px; --linegap: 0.1rem; --inset: calc(2px + 0.15rem); --tfs: 0.85rem; --tlh: 1.05; --tpt: 0rem; }
+        .outline-container.spacing-normal { --btnw: 18px; --linegap: 0.25rem; --inset: calc(2px + 0.3rem); --tfs: 0.95rem; --tlh: 1.25; --tpt: 0.2rem; }
+        .outline-container.spacing-relaxed { --linegap: 0.4rem; --inset: calc(2px + 0.4rem); --tlh: 1.4; --tpt: 0.35rem; }
+        .outline-container[data-custom-spacing="true"] { --inset: calc(2px + var(--custom-text-padding) * 1px); --tlh: var(--custom-line-height); --tpt: calc(var(--custom-text-padding) * 1px); }
+        /* A label sits on the same line as its words: same size, line height and top space. */
+        .outline-container .node-number { font-size: var(--tfs); line-height: var(--tlh); padding-top: calc(2px + var(--tpt)); }
+        /* A comment is the same size as the main text (or as its line, when a rule makes the line larger). */
+        .outline-container .node-comment, .outline-container .node-comment-view { font-size: var(--tfs); }
         .node-line { display: flex; align-items: flex-start; gap: 0.5rem; }
         .drag-handle { width: 20px; height: 20px; cursor: move; display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 1.2rem; flex-shrink: 0; margin-top: 0.4rem; opacity: 0; transition: opacity 0.2s; }
         .node-line:hover .drag-handle { opacity: 1; }
         .drag-handle:hover { color: var(--accent); }
-        .node-number { min-width: 3rem; text-align: right; font-weight: 600; color: var(--accent); font-size: 0.9rem; padding-top: 0.5rem; flex-shrink: 0; }
+        .node-number { white-space: nowrap; text-align: left; font-weight: 600; color: var(--accent); font-size: 0.9rem; padding-top: 0.5rem; flex-shrink: 0; }
         .expand-btn { background: var(--accent); color: white; border: none; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-weight: bold; flex-shrink: 0; transition: all 0.2s; }
         .expand-btn:hover { background: var(--accent-light); transform: scale(1.1); }
         .expand-btn.collapsed::after { content: '+'; }
@@ -116,19 +138,17 @@
         .spacing-tight .node-text { padding: 0 0.15rem; line-height: 1.05; font-size: 0.85rem; min-height: 0.8rem; }
         .spacing-tight .node-line { gap: 0.1rem; align-items: flex-start; }
         .spacing-tight .expand-btn { width: 14px; height: 14px; font-size: 0.65rem; margin-top: 1px; }
-        .spacing-tight .node-number { font-size: 0.7rem; padding-top: 1px; min-width: 2.5rem; line-height: 1.05; }
-        .spacing-tight .drag-handle { font-size: 0.85rem; width: 14px; height: 14px; margin-top: 1px; }
+                .spacing-tight .drag-handle { font-size: 0.85rem; width: 14px; height: 14px; margin-top: 1px; }
         .spacing-tight .node-actions { margin-top: 0.05rem; gap: 0.15rem; }
         .spacing-tight .action-btn { padding: 0.1rem 0.25rem; font-size: 0.6rem; }
         .spacing-tight .clone-indicator { padding: 0.1rem 0.3rem; font-size: 0.65rem; margin-top: 0.2rem; }
-        .spacing-tight .node-comment { margin-top: 0.15rem; padding: 0.1rem 0.15rem 0.1rem 0.5rem; font-size: 0.8rem; line-height: 1.1; }
+        .spacing-tight .node-comment { margin-top: 0.15rem; padding: 0.1rem 0.15rem 0.1rem 0.5rem; line-height: 1.1; }
         
         .spacing-normal .outline-node { margin: 0.15rem 0; }
         .spacing-normal .node-text { padding: 0.2rem 0.3rem; line-height: 1.25; font-size: 0.95rem; }
         .spacing-normal .node-line { gap: 0.25rem; }
         .spacing-normal .expand-btn { width: 18px; height: 18px; }
-        .spacing-normal .node-number { font-size: 0.85rem; }
-        .spacing-normal .node-comment { margin-top: 0.3rem; padding: 0.3rem 0.3rem 0.3rem 0.6rem; font-size: 0.9rem; }
+        .spacing-normal .node-comment { margin-top: 0.3rem; padding: 0.3rem 0.3rem 0.3rem 0.6rem; }
         
         .spacing-relaxed .outline-node { margin: 0.35rem 0; }
         .spacing-relaxed .node-text { padding: 0.35rem 0.4rem; line-height: 1.4; }
@@ -256,7 +276,13 @@
         .node-comment-view a:hover { color: var(--accent-light); }
 
         /* ── MORE 3.0 additions (Dec 2026) ── */
-        .gutter { display: flex; align-items: flex-start; gap: 0.25rem; flex-shrink: 0; cursor: pointer; padding-right: 0.15rem; }
+        .gutter { display: flex; align-items: flex-start; gap: var(--gutgap); flex-shrink: 0; cursor: pointer; position: relative; }
+        /* The drag handle and the mark tick hang in the margin, so they take no room from the indent. */
+        .gutter .drag-handle { position: absolute; left: calc(-1 * (var(--btnw) + 2.6rem)); top: 0; margin-top: 0.1rem; }
+        .gutter .mark-sign { position: absolute; left: calc(-1 * (var(--btnw) + 1.1rem)); top: 0; }
+        /* With labels the open/close square hangs just left of the label. */
+        .gutter.labelled .expand-btn { position: absolute; left: calc(-1 * (var(--btnw) + 0.25rem)); top: calc(2px + var(--tpt)); }
+        .outline-container { padding-left: 4.5rem; }
         .expand-space { width: 24px; flex-shrink: 0; }
         .spacing-tight .expand-space { width: 14px; }
         .spacing-normal .expand-space { width: 18px; }
@@ -1279,8 +1305,16 @@
         };
         const slugOf = (t) => (C.plain(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'outline');
 
+        // The label column's width for a style and level, in rem, wide enough for most labels at that level
+        // (Harvard's top level holds VIII.; legal grows a part per level). A wider label pushes only its own line.
+        const labelWidth = (style, depth) => {
+            const ch = style === 'bullets' ? 1.3 : style === 'leaders' ? 1.5 : style === 'numeric' ? 3
+                : style === 'harvard' ? [5, 2.5, 3, 2.5, 4.5][depth % 5] : style === 'numbered' ? 2 * (depth + 1) : 0;
+            return Math.round(ch * 0.58 * 100) / 100;
+        };
+
         // ── One line of the outline ─────────────────────────────────────
-        function OutlineNode({ node, depth, index, siblingCount, numberPrefix, parentStyle, x }) {
+        function OutlineNode({ node, depth, index, siblingCount, numberPrefix, parentStyle, parentLabel, x }) {
             const editorRef = useRef(null);
             const nodeRef = useRef(null);
             const isExpanded = x.expanded[node.id] !== false;
@@ -1290,12 +1324,22 @@
             const rule = x.rules[node.id];
             const lineStyle = (rule && rule.label) || x.numberingStyle;
             const nodeNumber = lineStyle !== 'default' && lineStyle !== 'none' ? C.marker(lineStyle, depth, index, numberPrefix) : '';
+            const lineSize = rule && rule.size && SIZES[rule.size] ? SIZES[rule.size] : undefined;   // a rule's size, for the label and comment too
+            const labelW = nodeNumber ? Math.round(labelWidth(lineStyle, depth) * (lineSize ? parseFloat(lineSize) : 1) * 100) / 100 : 0;   // this line's label column, in rem
+            // Indent: where the parent's words start, measured from the parent's own start.
+            // With labels, the open/close square hangs to the left of the label, so the words follow the label directly.
+            const indent = parentLabel === undefined ? '0px'
+                : parentLabel ? `calc(${parentLabel}rem + var(--linegap) + var(--inset))`
+                : 'calc(var(--btnw) + var(--linegap) + var(--inset))';
             const isDragOver = x.dragOverId === node.id;
             const isSearchMatch = x.searchMatchIds.has(node.id);
             const isSearchCurrent = x.searchCurrentId === node.id;
             const isSelected = x.selectedSet.has(node.id);
             const [commentEditing, setCommentEditing] = useState(false);
-            const commentShown = x.showComments && !node.commentHidden && node.comment && node.comment !== '';
+            // A new comment opens empty, with the cursor in it (x.newComment), and goes away if nothing is typed.
+            const isNewComment = x.newComment === node.id;
+            const commentShown = x.showComments && !node.commentHidden && ((node.comment && node.comment !== '') || isNewComment);
+            useEffect(() => { if (isNewComment) setCommentEditing(true); }, [isNewComment]);
 
             useLayoutEffect(() => {
                 if (editorRef.current && editorRef.current.innerHTML !== (node.text || '')) {
@@ -1338,14 +1382,14 @@
             const gutterDown = (e) => { if (e.button === 0 && !e.target.closest('button')) pick(e); };
 
             return (
-                <div ref={nodeRef} className={`outline-node ${dragClass}${isSelected ? ' selected' : ''}${node.mark ? ' marked' : ''}`} style={{'--depth': depth, marginTop: rule && rule.space ? `${rule.space}px` : undefined}}>
+                <div ref={nodeRef} className={`outline-node ${dragClass}${isSelected ? ' selected' : ''}${node.mark ? ' marked' : ''}`} style={{'--depth': depth, paddingLeft: indent, marginTop: rule && rule.space ? `${rule.space}px` : undefined}}>
                     <div className="node-line" onDragOver={handleDragOver} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); x.onDrop(node.id); }}>
-                        <div className="gutter" onMouseDown={gutterDown} title="Click to pick this line. Shift-click picks a run of lines; ⌘-click adds one.">
+                        <div className={`gutter${nodeNumber ? ' labelled' : ''}`} onMouseDown={gutterDown} title="Click to pick this line. Shift-click picks a run of lines; ⌘-click adds one.">
                             <div className="drag-handle" draggable="true" onDragStart={handleDragStart} onDragEnd={x.onDragEnd}>⋮⋮</div>
                             <span className="mark-sign" title={node.mark ? 'Marked (⌥M)' : ''}>{node.mark ? '✔' : ''}</span>
-                            {nodeNumber && <div className="node-number">{nodeNumber}</div>}
+                            {nodeNumber && <div className="node-number" style={{minWidth: `${labelW}rem`, fontSize: lineSize}}>{nodeNumber}</div>}
                             {hasChildren && <button className={`expand-btn ${isExpanded ? 'expanded' : 'collapsed'}`} onClick={() => x.onToggleExpand(node.id)} title={isExpanded ? 'Close (⌥.)' : 'Open (⌥.)'} />}
-                            {!hasChildren && <div className="expand-space"></div>}
+                            {!hasChildren && !nodeNumber && <div className="expand-space"></div>}
                         </div>
                         <div className="node-content-wrapper">
                             {node.type === 'image' ? (
@@ -1412,13 +1456,14 @@
                                     commentEditing ? (
                                         <textarea
                                             className="node-comment"
+                                            style={{fontSize: lineSize}}
                                             value={node.comment}
                                             onChange={(e) => x.onComment(node.id, e.target.value)}
                                             placeholder="Comment..."
                                             rows="2"
                                             autoFocus
                                             ref={(el) => { if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; } }}
-                                            onBlur={() => setCommentEditing(false)}
+                                            onBlur={() => { setCommentEditing(false); if (isNewComment) x.onNewCommentDone(); }}
                                             onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } e.stopPropagation(); }}
                                             onDragOver={(e) => e.preventDefault()}
                                             onDrop={(e) => e.preventDefault()}
@@ -1427,6 +1472,7 @@
                                         <div className="node-comment-row">
                                             <div
                                                 className="node-comment-view"
+                                                style={{fontSize: lineSize}}
                                                 onClick={(e) => { if (e.target.tagName !== 'A') setCommentEditing(true); }}
                                                 dangerouslySetInnerHTML={{ __html: linkifyText(node.comment) }}
                                             />
@@ -1459,7 +1505,7 @@
                             {node.children.map((child, idx) => {
                                 const childRule = x.rules[child.id];
                                 const childStyle = (childRule && childRule.label) || x.numberingStyle;
-                                return <OutlineNode key={child.id} node={child} depth={depth + 1} index={idx} siblingCount={node.children.length}
+                                return <OutlineNode key={child.id} node={child} depth={depth + 1} index={idx} siblingCount={node.children.length} parentLabel={labelW}
                                     numberPrefix={childStyle === 'numbered' && lineStyle === 'numbered' && nodeNumber ? `${nodeNumber}.` : ''} x={x} />;
                             })}
                         </div>
@@ -1558,7 +1604,16 @@
             const [searchIdx, setSearchIdx] = useState(0);
             const searchInputRef = useRef(null);
             const [panel, setPanel] = useState(null); // 'gather' | 'export' | 'import' | 'keys'
+            // The menu down the left side: open or closed, remembered on this computer. ⌘\ (Ctrl+\) shows or hides it.
+            const [menuOpen, setMenuOpen] = useState(() => { try { return localStorage.getItem('more-menu-open') !== 'no'; } catch (e) { return true; } });
+            useEffect(() => { try { localStorage.setItem('more-menu-open', menuOpen ? 'yes' : 'no'); } catch (e) {} }, [menuOpen]);
+            useEffect(() => {
+                const onKey = (e) => { if (e.key === '\\' && (IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey) { e.preventDefault(); setMenuOpen(o => !o); } };
+                window.addEventListener('keydown', onKey);
+                return () => window.removeEventListener('keydown', onKey);
+            }, []);
             const [commentFull, setCommentFull] = useState(null);
+            const [newComment, setNewComment] = useState(null);   // the line whose new, still empty comment is open
             const [notice, setNotice] = useState('');
             const noticeTimer = useRef(null);
             const clipRef = useRef(null);
@@ -1664,10 +1719,10 @@
                         break;
                     }
                     case 'addChild': { const r = C.addChild(outline, first, ''); commit(r.tree); setExpanded(e => ({ ...e, [first]: true })); focusLine(r.id, 'end'); break; }
-                    case 'comment': { commit(C.setFields(outline, first, { comment: 'Comment text...', commentHidden: false })); break; }
+                    case 'comment': { commit(C.setFields(outline, first, { commentHidden: false })); if (!showComments) setShowComments(true); setNewComment(first); break; }
                     case 'commentToggle': {
                         const n = C.find(outline, first); if (!n) break;
-                        if (!n.node.comment) { commit(C.setFields(outline, first, { comment: 'Comment text...', commentHidden: false })); if (!showComments) setShowComments(true); }
+                        if (!n.node.comment) { commit(C.setFields(outline, first, { commentHidden: false })); if (!showComments) setShowComments(true); setNewComment(first); }
                         else commit(C.setFields(outline, first, { commentHidden: !n.node.commentHidden }));
                         after(); break;
                     }
@@ -2293,6 +2348,7 @@ ${body}
                 run, onText, onComment, onFields, onEditorKey, onEditorPaste, onPick,
                 onEditorFocus: (id) => { setCurrentId(id); if (selected.length) setSelected([]); },
                 onCommentFull: setCommentFull,
+                newComment, onNewCommentDone: () => setNewComment(null),
                 onToggleExpand: (id) => setExpanded({ ...expanded, [id]: expanded[id] === false }),
                 onDragStart: (id) => setDraggedNodeId(id),
                 onDragOver: (id, zone) => { setDragOverNodeId(id); setDragOverZone(zone); },
@@ -2307,68 +2363,8 @@ ${body}
                 <div className="app-container">
                     <header className="header">
                         <div className="header-top">
+                            <button className="menu-toggle" onClick={() => setMenuOpen(o => !o)} title={`${menuOpen ? 'Hide' : 'Show'} the menu (${mod}\\)`} aria-expanded={menuOpen}>{menuOpen ? '◀ Menu' : '▶ Menu'}</button>
                             <div className="logo">More MORE</div>
-                            <a href="more-outliner-manual.html" target="_blank" className="manual-link">? Manual</a>
-                            <button className="manual-link" onClick={() => setPanel(panel === 'keys' ? null : 'keys')}>⌨ Keys</button>
-                            {savedMeta.at && (
-                                <div className="saved-stamp">
-                                    Saved {new Date(savedMeta.at).toLocaleString([], {dateStyle:'medium', timeStyle:'short'})}
-                                    {savedMeta.location && <> · {savedMeta.location.lat.toFixed(4)}, {savedMeta.location.lng.toFixed(4)} ±{savedMeta.location.accuracy}m</>}
-                                </div>
-                            )}
-                            {notice && <div className="notice" role="status">{notice}</div>}
-                        </div>
-                        <div className="toolbar">
-                            <button className="btn btn-format btn-format-b" onMouseDown={(e) => e.preventDefault()} onClick={() => formatText('bold')} title="Bold">B</button>
-                            <button className="btn btn-format btn-format-i" onMouseDown={(e) => e.preventDefault()} onClick={() => formatText('italic')} title="Italic">I</button>
-                            <button className="btn btn-format btn-format-u" onMouseDown={(e) => e.preventDefault()} onClick={() => formatText('underline')} title="Underline">U</button>
-                            <div className="color-picker-wrap" ref={colorPickerRef}>
-                                <button className="btn btn-format" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowColorPicker(p => !p)} title="Font Color">
-                                    <span style={{borderBottom:`3px solid ${lastFontColor === '#FFFFFF' ? '#ccc' : lastFontColor}`, paddingBottom:'1px'}}>A</span>
-                                </button>
-                                {showColorPicker && (
-                                    <div className="color-picker-popover">
-                                        <div className="cp-grid">
-                                            {FONT_COLORS.map(color => (
-                                                <div key={color} className={`cs${color.toUpperCase() === lastFontColor.toUpperCase() ? ' cs-sel' : ''}`}
-                                                    style={{background: color, outline: color === '#FFFFFF' ? '1px solid #ccc' : ''}}
-                                                    onMouseDown={(e) => e.preventDefault()} onClick={() => applyColor(color)} title={color} />
-                                            ))}
-                                        </div>
-                                        <div className="cp-custom">
-                                            <span>More</span>
-                                            <input type="color" defaultValue={lastFontColor} onMouseDown={saveSelBeforeCustomPick} onChange={(e) => applyCustomColor(e.target.value)} title="Custom color" />
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                            <div className="toolbar-sep" />
-                            <button className="btn" onClick={newDocument}>📄 New</button>
-                            <button className="btn" onClick={saveOutline}>💾 Save</button>
-                            <button className="btn" onClick={loadOutline}>📂 Load</button>
-                            <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in OPML or indented text">⇣ Import…</button>
-                            <button className="btn" onClick={() => setPanel(panel === 'export' ? null : 'export')} title="Print, or export as HTML, Markdown, OPML, FedWiki or text">🖨 Export / Print…</button>
-                            <button className="btn" onClick={insertImageNode} title="Insert image (PNG, SVG, JPG…)">🖼 Image</button>
-                            <button className="btn" onClick={sendToGraphTool} title="Draw the outline (or the hoisted branch) as a tree chart in the Graph Tool. Closed lines are left out.">🕸 Graph Tool</button>
-                            <button className="btn" onClick={sendToWiki} title="Send outline as ghost page to FedWiki lineup">→ Wiki Ghost</button>
-                            <button className="btn" onClick={sendToWikiItem} title="Save outline back into the originating FedWiki plugin item">→ Wiki Item</button>
-                        </div>
-                        <div className="toolbar">
-                            <button className="btn" onClick={undo} disabled={h.index <= 0}>↶ Undo</button>
-                            <button className="btn" onClick={redo} disabled={h.index >= h.list.length - 1}>↷ Redo</button>
-                            <button className="btn" onClick={() => { const r = hoistedNode ? C.addChild(outline, hoistedNode.id, 'New section') : C.newLineAtEnd(outline, 'New section'); commit(r.tree); focusLine(r.id, 'end'); }}>+ Section</button>
-                            <button className="btn" onClick={() => setShowComments(!showComments)}>{showComments ? '💬 Hide Comments' : '💬 Show Comments'}</button>
-                            <button className="btn" onClick={expandAll}>Expand All</button>
-                            <button className="btn" onClick={collapseAll}>Collapse All</button>
-                            <span className="levels" title="Show levels (⌥1 … ⌥9, ⌥0 for all)">Levels
-                                {[1, 2, 3, 4].map(n => <button key={n} className="btn btn-small" onClick={() => setExpanded(C.expandToLevel(visibleOutline, n))}>{n}</button>)}
-                                <button className="btn btn-small" onClick={expandAll}>All</button>
-                            </span>
-                            <button className="btn" onClick={() => run('mark')} title="Mark or unmark the line (⌥M)">✔ Mark</button>
-                            <button className="btn" onClick={() => setPanel(panel === 'gather' ? null : 'gather')} disabled={!marked.length} title="Bring the marked lines under the line you are on (⌥G)">Gather {marked.length ? `(${marked.length})` : ''}</button>
-                            {marked.length > 0 && <button className="btn" onClick={() => run('clearMarks')}>Clear Marks</button>}
-                            <button className="btn" onClick={() => setPanel(panel === 'present' ? null : 'present')}>Present</button>
-                            <div className="toolbar-sep" />
                             <button className="btn" title={`Find and replace (${mod}F)`} onClick={() => { setSearchActive(s => !s); if (!searchActive) setTimeout(() => searchInputRef.current?.focus(), 50); }}>🔍</button>
                             {searchActive && (
                                 <div className="search-bar">
@@ -2391,6 +2387,17 @@ ${body}
                                     <button className="btn btn-small" onClick={() => { setSearchActive(false); setSearchQuery(''); }}>✕</button>
                                 </div>
                             )}
+                            <a href="more-outliner-intro.html" target="_blank" className="manual-link" title="What MORE is for, in five minutes">Intro</a>
+                            <a href="more-outliner-manual.html" target="_blank" className="manual-link">? Manual</a>
+                            <a href="more-outliner-slides.pptx" className="manual-link" title="A slide deck about MORE (PowerPoint)">Slides</a>
+                            <button className="manual-link" onClick={() => setPanel(panel === 'keys' ? null : 'keys')}>⌨ Keys</button>
+                            {savedMeta.at && (
+                                <div className="saved-stamp">
+                                    Saved {new Date(savedMeta.at).toLocaleString([], {dateStyle:'medium', timeStyle:'short'})}
+                                    {savedMeta.location && <> · {savedMeta.location.lat.toFixed(4)}, {savedMeta.location.lng.toFixed(4)} ±{savedMeta.location.accuracy}m</>}
+                                </div>
+                            )}
+                            {notice && <div className="notice" role="status">{notice}</div>}
                         </div>
                     </header>
 
@@ -2488,6 +2495,7 @@ ${body}
                                     <tr><td>Esc</td><td>Pick the whole line</td></tr>
                                     <tr><td>Shift+↑ / Shift+↓ at the edge</td><td>Pick this line and the next</td></tr>
                                     <tr><td>{mod}Z / {mod}⇧Z</td><td>Undo / Redo</td></tr>
+                                    <tr><td>{mod}\</td><td>Show or hide the menu</td></tr>
                                     <tr><td>{mod}F</td><td>Find and replace</td></tr>
                                 </tbody></table>
                                 <table><tbody>
@@ -2515,8 +2523,79 @@ ${body}
                         </div>
                     )}
 
-                    <div className="main-content">
-                        <aside className="sidebar">
+                    <div className={`main-content${menuOpen ? '' : ' menu-closed'}`}>
+                        <aside className="sidebar" hidden={!menuOpen}>
+                            <div className="sidebar-section side-tools-section">
+                                <h3>Text</h3>
+                                <div className="side-tools">
+                            <button className="btn btn-format btn-format-b" onMouseDown={(e) => e.preventDefault()} onClick={() => formatText('bold')} title="Bold">B</button>
+                            <button className="btn btn-format btn-format-i" onMouseDown={(e) => e.preventDefault()} onClick={() => formatText('italic')} title="Italic">I</button>
+                            <button className="btn btn-format btn-format-u" onMouseDown={(e) => e.preventDefault()} onClick={() => formatText('underline')} title="Underline">U</button>
+                            <div className="color-picker-wrap" ref={colorPickerRef}>
+                                <button className="btn btn-format" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowColorPicker(p => !p)} title="Font Color">
+                                    <span style={{borderBottom:`3px solid ${lastFontColor === '#FFFFFF' ? '#ccc' : lastFontColor}`, paddingBottom:'1px'}}>A</span>
+                                </button>
+                                {showColorPicker && (
+                                    <div className="color-picker-popover">
+                                        <div className="cp-grid">
+                                            {FONT_COLORS.map(color => (
+                                                <div key={color} className={`cs${color.toUpperCase() === lastFontColor.toUpperCase() ? ' cs-sel' : ''}`}
+                                                    style={{background: color, outline: color === '#FFFFFF' ? '1px solid #ccc' : ''}}
+                                                    onMouseDown={(e) => e.preventDefault()} onClick={() => applyColor(color)} title={color} />
+                                            ))}
+                                        </div>
+                                        <div className="cp-custom">
+                                            <span>More</span>
+                                            <input type="color" defaultValue={lastFontColor} onMouseDown={saveSelBeforeCustomPick} onChange={(e) => applyCustomColor(e.target.value)} title="Custom color" />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                                </div>
+                            </div>
+                            <div className="sidebar-section side-tools-section">
+                                <h3>Edit</h3>
+                                <div className="side-tools">
+                            <button className="btn" onClick={undo} disabled={h.index <= 0}>↶ Undo</button>
+                            <button className="btn" onClick={redo} disabled={h.index >= h.list.length - 1}>↷ Redo</button>
+                            <button className="btn" onClick={() => { const r = hoistedNode ? C.addChild(outline, hoistedNode.id, 'New section') : C.newLineAtEnd(outline, 'New section'); commit(r.tree); focusLine(r.id, 'end'); }}>+ Section</button>
+                            <button className="btn" onClick={() => run('mark')} title="Mark or unmark the line (⌥M)">✔ Mark</button>
+                            <button className="btn" onClick={() => setPanel(panel === 'gather' ? null : 'gather')} disabled={!marked.length} title="Bring the marked lines under the line you are on (⌥G)">Gather {marked.length ? `(${marked.length})` : ''}</button>
+                            {marked.length > 0 && <button className="btn" onClick={() => run('clearMarks')}>Clear Marks</button>}
+                                </div>
+                            </div>
+                            <div className="sidebar-section side-tools-section">
+                                <h3>View</h3>
+                                <div className="side-tools">
+                            <button className="btn" onClick={() => setShowComments(!showComments)}>{showComments ? '💬 Hide Comments' : '💬 Show Comments'}</button>
+                            <button className="btn" onClick={expandAll}>Expand All</button>
+                            <button className="btn" onClick={collapseAll}>Collapse All</button>
+                            <span className="levels" title="Show levels (⌥1 … ⌥9, ⌥0 for all)">Levels
+                                {[1, 2, 3, 4].map(n => <button key={n} className="btn btn-small" onClick={() => setExpanded(C.expandToLevel(visibleOutline, n))}>{n}</button>)}
+                                <button className="btn btn-small" onClick={expandAll}>All</button>
+                            </span>
+                            <button className="btn" onClick={() => setPanel(panel === 'present' ? null : 'present')}>Present</button>
+                                </div>
+                            </div>
+                            <div className="sidebar-section side-tools-section">
+                                <h3>File</h3>
+                                <div className="side-tools">
+                            <button className="btn" onClick={newDocument}>📄 New</button>
+                            <button className="btn" onClick={saveOutline}>💾 Save</button>
+                            <button className="btn" onClick={loadOutline}>📂 Load</button>
+                            <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in OPML or indented text">⇣ Import…</button>
+                            <button className="btn" onClick={() => setPanel(panel === 'export' ? null : 'export')} title="Print, or export as HTML, Markdown, OPML, FedWiki or text">🖨 Export / Print…</button>
+                            <button className="btn" onClick={insertImageNode} title="Insert image (PNG, SVG, JPG…)">🖼 Image</button>
+                                </div>
+                            </div>
+                            <div className="sidebar-section side-tools-section">
+                                <h3>Send to</h3>
+                                <div className="side-tools">
+                            <button className="btn" onClick={sendToGraphTool} title="Draw the outline (or the hoisted branch) as a tree chart in the Graph Tool. Closed lines are left out.">🕸 Graph Tool</button>
+                            <button className="btn" onClick={sendToWiki} title="Send outline as ghost page to FedWiki lineup">→ Wiki Ghost</button>
+                            <button className="btn" onClick={sendToWikiItem} title="Save outline back into the originating FedWiki plugin item">→ Wiki Item</button>
+                                </div>
+                            </div>
                             <div className="sidebar-section">
                                 <h3>Outline Style</h3>
                                 {[

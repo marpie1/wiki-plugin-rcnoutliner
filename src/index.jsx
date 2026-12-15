@@ -554,7 +554,8 @@ const CSS = `
   min-width: 40px;
   word-break: break-word;
 }
-.rcn-children { margin-left: 14px; border-left: 1px solid #e0e0e0; padding-left: 4px; }
+/* A child line starts where its parent's words start (triangle 14px + gap 3px = 17px), as in MORE 3. */
+.rcn-children { margin-left: 6px; border-left: 1px solid #e0e0e0; padding-left: 10px; }
 .rcn-outliner-footer {
   display: flex;
   align-items: center;

@@ -14,7 +14,7 @@
     {
       "type": "paragraph",
       "id": "9f2b6e7a3d1c8054",
-      "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item."
+      "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. A rule that gives one branch its own numbers comes along too."
     },
     {
       "type": "paragraph",
@@ -136,7 +136,7 @@
       "item": {
         "type": "paragraph",
         "id": "9f2b6e7a3d1c8054",
-        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item."
+        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. A rule that gives one branch its own numbers comes along too."
       },
       "date": 1797272120262,
       "attribution": {

@@ -1,5 +1,5 @@
 import { h, render } from 'preact'
-import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'preact/hooks'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'preact/hooks'
 
 import * as C from './outline-core.js'
 
@@ -80,7 +80,15 @@ function caretEdge(el, which) {
 
 // ─── Single node component ───────────────────────────────────────────────────
 
-function Node({ node, x }) {
+// The outline style MORE sent with → Wiki Item (Harvard, legal 1.1, bullets…), or a rule's own label for a branch.
+function labelOf(node, depth, index, prefix, x) {
+  const r = x.rules[node.id]
+  const s = (r && r.label) || x.outlineStyle
+  return s && s !== 'default' && s !== 'none' ? { style: s, text: C.marker(s, depth, index, prefix) } : { style: s, text: '' }
+}
+
+function Node({ node, x, depth = 0, index = 0, prefix = '' }) {
+  const label = labelOf(node, depth, index, prefix, x)
   const isExpanded = x.expanded[node.id] !== false
   const hasChildren = node.children && node.children.length > 0
   const isEditing = x.editingId === node.id
@@ -111,6 +119,7 @@ function Node({ node, x }) {
         >
           {hasChildren ? (isExpanded ? '▾' : '▸') : '·'}
         </span>
+        {label.text && <span class="rcn-label">{label.text}</span>}
         {node.mark && <span class="rcn-mark" title="Marked">✔</span>}
         {isClone && <span class="rcn-clone" title="A clone: every copy shares these words and the lines under them. ⌥J goes to the next copy.">⚡</span>}
 
@@ -151,7 +160,8 @@ function Node({ node, x }) {
 
       {hasChildren && isExpanded && (
         <div class="rcn-children">
-          {node.children.map(child => <Node key={child.id} node={child} x={x} />)}
+          {node.children.map((child, i) => <Node key={child.id} node={child} x={x} depth={depth + 1} index={i}
+            prefix={label.style === 'numbered' && label.text && (((x.rules[child.id] || {}).label) || x.outlineStyle) === 'numbered' ? label.text + '.' : ''} />)}
         </div>
       )}
     </div>
@@ -170,6 +180,8 @@ const startTyping = new Set()
 function OutlinerPlugin({ item, $item }) {
   const [outline, setOutline] = useState(() => C.normalize(item.outline))
   const [title, setTitle] = useState(() => item.outlineTitle || '')
+  const [outlineStyle, setOutlineStyle] = useState(() => item.outlineStyle || 'default')
+  const [docRules, setDocRules] = useState(() => item.docRules || [])
   const [expanded, setExpanded] = useState({})
   const [selected, setSelected] = useState([])
   const [editingId, setEditingId] = useState(() => startTyping.has(item.id) && item.outline && item.outline[0] ? item.outline[0].id : null)
@@ -487,6 +499,11 @@ function OutlinerPlugin({ item, $item }) {
         setTitle(newTitle)
         item.outline = newOutline
         item.outlineTitle = newTitle
+        if (event.data.style) { item.outlineStyle = event.data.style; setOutlineStyle(event.data.style) }
+        if (Array.isArray(event.data.docRules)) {
+          if (event.data.docRules.length) item.docRules = event.data.docRules; else delete item.docRules
+          setDocRules(event.data.docRules)
+        }
         persist()
       }
     }
@@ -502,7 +519,8 @@ function OutlinerPlugin({ item, $item }) {
   }, [item])
 
   const isEmpty = !outline || outline.length === 0
-  const x = { expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
+  const rules = useMemo(() => C.effectiveRules(outline || [], docRules), [outline, docRules])
+  const x = { outlineStyle, rules, expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
     onSelect, onEdit: id => editLine(id, 'end'),
     onEditAt: (id, caret) => { anchorRef.current = id; endRef.current = id; editLine(id, caret) },
     commentEdit, showComments,
@@ -530,7 +548,7 @@ function OutlinerPlugin({ item, $item }) {
         </div>
       ) : (
         <div class="rcn-outliner-tree">
-          {outline.map(node => <Node key={node.id} node={node} x={x} />)}
+          {outline.map((node, i) => <Node key={node.id} node={node} x={x} index={i} />)}
         </div>
       )}
 
@@ -607,6 +625,7 @@ const CSS = `
   flex-shrink: 0;
 }
 .rcn-toggle-leaf { cursor: default; color: #ccc; }
+.rcn-label { flex-shrink: 0; color: #555; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rcn-node-row:focus { outline: none; }
 .rcn-node-selected { background: rgba(100,150,220,0.15); border-radius: 3px; }
 .rcn-node-text {
@@ -738,7 +757,9 @@ if (typeof window !== 'undefined') {
           event.source.postMessage({
             action: 'loadOutline',
             outline: pending.item.outline,
-            title: pending.item.outlineTitle || ''
+            title: pending.item.outlineTitle || '',
+            style: pending.item.outlineStyle || '',
+            docRules: pending.item.docRules || null
           }, '*')
         }
       } else if (data.action === 'showResult') {

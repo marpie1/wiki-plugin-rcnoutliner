@@ -2027,6 +2027,8 @@
                     if (ev.data && ev.data.action === 'loadOutline') {
                         if (ev.data.outline) { const o = migrateNodes(ev.data.outline); setOutline(o); resetHistory(o); }
                         if (ev.data.title) setTitle(ev.data.title);
+                        if (ev.data.style) setStyle(ev.data.style);
+                        if (Array.isArray(ev.data.docRules)) setDocRules(ev.data.docRules);
                     }
                 };
                 window.addEventListener('message', handler);
@@ -2271,7 +2273,7 @@ ${body}
             };
             const sendToWikiItem = () => {
                 if (!window.opener) { say('Not opened from a wiki item. Use → Wiki Ghost, or Export / Print.'); return; }
-                window.opener.postMessage({ toolType: 'rcn-outliner', action: 'saveOutline', outline, title }, '*');
+                window.opener.postMessage({ toolType: 'rcn-outliner', action: 'saveOutline', outline, title, style, docRules }, '*');
                 window.opener.focus();
             };
 

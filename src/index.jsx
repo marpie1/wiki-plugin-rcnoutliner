@@ -56,6 +56,17 @@ function setCaret(el, where) {
   }
   sel.removeAllRanges(); sel.addRange(r)
 }
+// How many letters of el come before the point (x, y) on screen: where a click lands in a line's words.
+function offsetAt(el, x, y) {
+  let node = null, off = 0
+  if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); if (r) { node = r.startContainer; off = r.startOffset } }
+  else if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); if (p) { node = p.offsetNode; off = p.offset } }
+  if (!node || !el.contains(node)) return 'end'
+  const r = document.createRange()
+  r.setStart(el, 0)
+  try { r.setEnd(node, off) } catch (e) { return 'end' }
+  return r.toString().length
+}
 function caretEdge(el, which) {
   const sel = window.getSelection()
   if (!sel.rangeCount) return true
@@ -82,13 +93,21 @@ function Node({ node, x }) {
         tabIndex={isSelected ? 0 : -1}
         data-row-id={node.id}
         onMouseDown={e => { if (!isEditing && (e.shiftKey || e.metaKey || e.ctrlKey)) e.preventDefault() }}
-        onClick={e => { e.stopPropagation(); if (!isEditing) x.onSelect(node.id, e.shiftKey ? 'range' : (e.metaKey || e.ctrlKey) ? 'toggle' : 'one') }}
-        onDblClick={e => { e.stopPropagation(); x.onEdit(node.id) }}
+        onClick={e => {
+          e.stopPropagation()
+          if (isEditing) return
+          if (e.shiftKey || e.metaKey || e.ctrlKey) { x.onSelect(node.id, e.shiftKey ? 'range' : 'toggle'); return }
+          // A click on the words puts the cursor where it landed; a click beside them picks the whole line.
+          const words = e.target.closest('.rcn-node-text')
+          if (words && node.text) x.onEditAt(node.id, offsetAt(words, e.clientX, e.clientY))
+          else if (words) x.onEditAt(node.id, 'end')
+          else x.onSelect(node.id, 'one')
+        }}
         onKeyDown={e => x.onRowKeyDown(e)}
       >
         <span
           class={'rcn-toggle' + (hasChildren ? '' : ' rcn-toggle-leaf')}
-          onClick={e => { e.stopPropagation(); hasChildren && x.onToggle(node.id) }}
+          onClick={e => { e.stopPropagation(); if (hasChildren) x.onToggle(node.id); else x.onSelect(node.id, 'one') }}
         >
           {hasChildren ? (isExpanded ? '▾' : '▸') : '·'}
         </span>
@@ -114,6 +133,21 @@ function Node({ node, x }) {
           />
         )}
       </div>
+
+      {x.commentEdit === node.id ? (
+        <textarea
+          class="rcn-comment rcn-comment-edit"
+          rows={Math.max(1, (node.comment || '').split('\n').length)}
+          placeholder="Comment"
+          ref={el => { if (el && !el.dataset.opened) { el.dataset.opened = '1'; el.value = node.comment || ''; el.focus(); el.selectionStart = el.selectionEnd = el.value.length } }}
+          onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); e.currentTarget.blur() } }}
+          onInput={e => { e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = e.currentTarget.scrollHeight + 'px' }}
+          onBlur={e => x.onCommentDone(node.id, e.currentTarget.value)}
+          onClick={e => e.stopPropagation()}
+        />
+      ) : x.showComments && node.comment && !node.commentHidden && (
+        <div class="rcn-comment" title="Click to change the comment" onClick={e => { e.stopPropagation(); x.onCommentEdit(node.id) }}>{node.comment}</div>
+      )}
 
       {hasChildren && isExpanded && (
         <div class="rcn-children">
@@ -141,6 +175,9 @@ function OutlinerPlugin({ item, $item }) {
   const [editingId, setEditingId] = useState(() => startTyping.has(item.id) && item.outline && item.outline[0] ? item.outline[0].id : null)
   const [dirty, setDirty] = useState(false)
   const [notice, setNotice] = useState('')
+  // Comments: the line whose comment is being written, and whether comments show at all (this view only).
+  const [commentEdit, setCommentEdit] = useState(null)
+  const [showComments, setShowComments] = useState(true)
   const editRef = useRef(null)
   const containerRef = useRef(null)
   const saveTimer = useRef(null)
@@ -236,6 +273,14 @@ function OutlinerPlugin({ item, $item }) {
       case 'up': keep(); commit(C.move(base, ids, 'up')); break
       case 'down': keep(); commit(C.move(base, ids, 'down')); break
       case 'promote': keep(); commit(C.promote(base, ids)); break
+      case 'comment': {
+        // ⌥C, as in MORE: a line with a comment hides or shows it; a line without one gets an empty one to write in.
+        const h = C.find(base, ids[0])
+        if (!h) break
+        if (h.node.comment) { keep(); commit(C.setFields(base, ids[0], { commentHidden: !h.node.commentHidden })); if (!showComments) setShowComments(true) }
+        else { commit(base); setEditingId(null); setSelected([ids[0]]); setShowComments(true); setCommentEdit(ids[0]) }
+        break
+      }
       case 'mark': { keep(); const h = C.find(base, ids[0]); commit(C.setMarks(base, ids, h ? !h.node.mark : true)); break }
       case 'clone': { const r = C.cloneLines(base, ids); if (r.refused) say('A clone cannot go inside a copy of itself.'); else { keep(); commit(r.tree); say('Clone made: change one copy and every copy changes.') } break }
       case 'unclone': keep(); commit(C.unclone(base, ids)); break
@@ -263,7 +308,7 @@ function OutlinerPlugin({ item, $item }) {
     if (!e.altKey || e.metaKey || e.ctrlKey) return false
     const digit = /^Digit(\d)$/.exec(e.code)
     if (digit) { setExpanded(C.expandToLevel(outline, +digit[1])); return true }
-    const map = { KeyP: 'promote', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', KeyU: 'unclone', Period: 'toggle' }
+    const map = { KeyP: 'promote', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', KeyU: 'unclone', Period: 'toggle', KeyC: 'comment' }
     if (map[e.code]) { run(map[e.code]); return true }
     return false
   }
@@ -375,6 +420,7 @@ function OutlinerPlugin({ item, $item }) {
       const k = keyRef.current
       const active = document.activeElement
       if (!k.containerRef.current || !k.containerRef.current.contains(active)) return
+      if (active && active.tagName === 'TEXTAREA') return  // Tab inside a comment stays there
       if (k.editingId == null && !k.selected.length) return
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -446,7 +492,17 @@ function OutlinerPlugin({ item, $item }) {
 
   const isEmpty = !outline || outline.length === 0
   const x = { expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
-    onSelect, onEdit: id => editLine(id, 'end'), onEditKeyDown, onRowKeyDown, onBlurEdit }
+    onSelect, onEdit: id => editLine(id, 'end'),
+    onEditAt: (id, caret) => { anchorRef.current = id; endRef.current = id; editLine(id, caret) },
+    commentEdit, showComments,
+    onCommentEdit: id => { if (editingId != null && editRef.current) commit(C.setText(outline, editingId, editRef.current.innerHTML)); setEditingId(null); setCommentEdit(id) },
+    onCommentDone: (id, text) => {
+      setCommentEdit(null)
+      const t = text.replace(/\s+$/, '')
+      const h = C.find(outline, id)
+      if (h && (h.node.comment || '') !== t) commit(C.setFields(outline, id, { comment: t, commentHidden: false }))
+    },
+    onEditKeyDown, onRowKeyDown, onBlurEdit }
 
   return (
     <div class="rcn-outliner-root" ref={containerRef}>
@@ -469,7 +525,8 @@ function OutlinerPlugin({ item, $item }) {
 
       <div class="rcn-outliner-footer">
         <button class="rcn-tb-btn" onClick={handleAddRoot}>+ Root</button>
-        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Esc picks the line, Shift+↑↓ picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥M mark · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
+        <button class="rcn-tb-btn" onClick={() => setShowComments(v => !v)} title="Show or hide every comment in this outline (⌥C hides or shows one, or adds one)">{showComments ? 'Hide comments' : 'Show comments'}</button>
+        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Click the words to type there · Esc picks the whole line, Shift+↑↓ or Shift-click picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥C comment (add, hide, show) · click a comment to change it · ⌥M mark · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
         {dirty && <span class="rcn-saved-badge">✓</span>}
       </div>
     </div>
@@ -555,6 +612,10 @@ const CSS = `
   word-break: break-word;
 }
 /* A child line starts where its parent's words start (triangle 14px + gap 3px = 17px), as in MORE 3. */
+/* A comment (written in MORE) shows under its line, as in MORE: grey, italic, with a rule at the left. */
+.rcn-comment-edit { display: block; width: calc(100% - 17px); box-sizing: border-box; font: inherit; font-style: italic; color: #444; background: #fff; border: 1px solid #6090c8; border-left: 2px solid #6090c8; border-radius: 3px; resize: none; outline: none; }
+.rcn-comment { cursor: text; }
+.rcn-comment { margin: 0 0 3px 17px; padding: 1px 6px; border-left: 2px solid #c8c8c8; color: #666; font-style: italic; white-space: pre-wrap; word-break: break-word; }
 .rcn-children { margin-left: 6px; border-left: 1px solid #e0e0e0; padding-left: 10px; }
 .rcn-outliner-footer {
   display: flex;
@@ -644,7 +705,7 @@ if (typeof window !== 'undefined') {
       $item.on('dblclick', e => e.stopPropagation())
       // Stop Tab/Enter/Backspace from reaching FedWiki's document-level handlers
       $item.on('keydown', e => {
-        if ($item.find('.rcn-node-edit, .rcn-node-selected').length > 0) e.stopPropagation()
+        if ($item.find('.rcn-node-edit, .rcn-node-selected, .rcn-comment-edit').length > 0) e.stopPropagation()
       })
     }
   }

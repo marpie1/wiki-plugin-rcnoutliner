@@ -1617,7 +1617,7 @@
             const [notice, setNotice] = useState('');
             const noticeTimer = useRef(null);
             const clipRef = useRef(null);
-            const [exportOpts, setExportOpts] = useState({ what: 'all', fromLevel: 1, toLevel: '', openOnly: false, comments: true, contents: false, header: '', footer: '', pageNumbers: true, skipFirst: true });
+            const [exportOpts, setExportOpts] = useState({ what: 'all', fromLevel: 1, toLevel: '', openOnly: false, comments: true, contents: false, header: '', footer: '', pageNumbers: true, skipFirst: true, look: 'outline', labels: true, guides: true, textSize: 'normal', face: 'sans', ruleLooks: true, commentFrom: 1, commentTo: '', margins: 'normal', marginSize: '2cm', blackOnly: false, keepTogether: true, newPageTop: false });
             const [importOpts, setImportOpts] = useState({ how: 'add', text: '' });
 
             const say = (msg) => { setNotice(msg); clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 4000); };
@@ -2029,6 +2029,11 @@
                 const ids = o.what === 'picked' && selected.length ? selected : null;
                 let t = C.scoped(base, { ids, fromLevel: o.fromLevel, toLevel: o.toLevel || null, openOnly: o.openOnly, expanded });
                 if (!o.comments) { t = C.copy(t); C.walk(t, n => { n.comment = ''; }); }
+                else if (o.commentFrom > 1 || o.commentTo) {
+                    // Comments only on the levels asked for (level 1 = the top lines of the outline), as MORE's Print Options did.
+                    const lo = +o.commentFrom || 1, hi = +o.commentTo || Infinity, first = +o.fromLevel || 1;
+                    t = C.copy(t); C.walk(t, (n, p, i, depth) => { const level = depth + first; if (level < lo || level > hi) n.comment = ''; });
+                }
                 return t;
             };
             const exportTitle = () => exportOpts.what === 'hoist' && hoistedNode ? C.plain(hoistedNode.text) : title;
@@ -2051,61 +2056,121 @@
                 download(`${slugOf(exportTitle())}.md`, `# ${C.plain(exportTitle())}\n\n` + walk(exportTree(), 0) + '\n', 'text/markdown');
             };
 
+            // The printed page (and the HTML export). Two looks:
+            //   outline: like the outline on screen and on a wiki page: one size of type, the outline's own
+            //            numbers or bullets, each level starting where the words above it start, thin grey
+            //            guide lines, comments in grey italic under their line;
+            //   report:  the top levels as headings, for a document to read.
             const buildHTMLDoc = (forPrint) => {
                 const o = exportOpts, tree = exportTree(), rules = C.effectiveRules(tree, docRules);
                 let n = 0; const toc = [];
-                const walk = (nodes, depth) => nodes.map((node, i) => {
-                    if (node.type === 'image') {
-                        return `<figure style="margin:1rem 0 1rem ${depth * 1.5}rem"><img src="${node.src}" alt="${C.escapeHtml(node.alt || '')}" style="max-width:${node.width || 500}px;max-width:100%;border:1px solid #ccc"/>${node.alt ? `<figcaption style="font-size:0.8rem;color:#6b6355;margin-top:0.3rem">${C.escapeHtml(node.alt)}</figcaption>` : ''}</figure>`;
-                    }
-                    const tag = depth === 0 ? 'h1' : depth === 1 ? 'h2' : depth === 2 ? 'h3' : 'p';
-                    const anchor = 'l' + (++n);
-                    if (depth < 2) toc.push({ depth, anchor, text: C.plain(node.text) });
-                    const r = rules[node.id] || {};
+                const ruleCss = (r) => {
                     const css = [];
-                    if (depth > 2) css.push(`margin-left:${(depth - 2) * 1.5}rem`);
+                    if (!o.ruleLooks) return css;
                     if (r.bold !== undefined) css.push(`font-weight:${r.bold ? 700 : 400}`);
                     if (r.italic !== undefined) css.push(`font-style:${r.italic ? 'italic' : 'normal'}`);
                     if (r.underline !== undefined) css.push(`text-decoration:${r.underline ? 'underline' : 'none'}`);
                     if (r.color) css.push(`color:${r.color}`);
                     if (r.size && SIZES[r.size]) css.push(`font-size:${SIZES[r.size]}`);
-                    if (r.space) css.push(`margin-top:${r.space}px`);
-                    const label = r.label && r.label !== 'none' && r.label !== 'numbered' ? `<span style="color:#d4622f;margin-right:0.5em">${C.marker(r.label, depth, i, '')}</span>` : '';
-                    let html = `<${tag} id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${label}${node.text || ''}</${tag}>`;
-                    if (node.comment && node.comment.trim()) html += `<p class="comment" style="margin-left:${(depth + 1) * 1.5}rem">${C.escapeHtml(node.comment.trim())}</p>`;
-                    if (node.children && node.children.length) html += walk(node.children, depth + 1);
-                    return html;
+                    return css;
+                };
+                const image = (node, depth) => `<figure style="margin:0.6rem 0 0.6rem ${o.look === 'report' ? depth * 1.5 : 0}rem"><img src="${node.src}" alt="${C.escapeHtml(node.alt || '')}" style="max-width:${node.width || 500}px;max-width:100%;border:1px solid #ccc"/>${node.alt ? `<figcaption style="font-size:0.85em;color:#555;margin-top:0.3rem">${C.escapeHtml(node.alt)}</figcaption>` : ''}</figure>`;
+                const comment = (node, style) => node.comment && node.comment.trim() ? `<div class="comment"${style ? ` style="${style}"` : ''}>${C.escapeHtml(node.comment.trim())}</div>` : '';
+
+                const outlineWalk = (nodes, depth, prefix) => nodes.map((node, i) => {
+                    if (node.type === 'image') return image(node, depth);
+                    const anchor = 'l' + (++n);
+                    if (depth < 2) toc.push({ depth, anchor, text: C.plain(node.text) });
+                    const r = rules[node.id] || {};
+                    const lineStyle = r.label || style;
+                    const num = lineStyle !== 'default' && lineStyle !== 'none' ? C.marker(lineStyle, depth, i, prefix) : '';
+                    const css = ruleCss(r);
+                    if (o.ruleLooks && r.space) css.push(`margin-top:${r.space}px`);
+                    const size = o.ruleLooks && r.size && SIZES[r.size] ? `font-size:${SIZES[r.size]}` : '';
+                    const label = !o.labels ? '' : `<span class="label${num ? '' : ' dot'}"${size || (o.ruleLooks && r.color) ? ` style="${[size, o.ruleLooks && r.color ? 'color:' + r.color : ''].filter(Boolean).join(';')}"` : ''}>${num || '•'}</span>`;
+                    const kids = node.children && node.children.length
+                        ? `<div class="kids">${outlineWalk(node.children, depth + 1, lineStyle === 'numbered' && num ? num + '.' : '')}</div>` : '';
+                    return `<div class="line${depth === 0 ? ' top' : ''}">${label}<div class="body"><div class="words" id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${node.text || ''}</div>${comment(node, size)}${kids}</div></div>`;
                 }).join('\n');
-                const body = walk(tree, 0);
-                const contents = o.contents && toc.length ? `<nav class="contents"><h2>Contents</h2>${toc.map(t => `<div style="margin-left:${t.depth * 1.5}rem"><a href="#${t.anchor}">${C.escapeHtml(t.text)}</a></div>`).join('')}</nav>` : '';
+
+                const reportWalk = (nodes, depth) => nodes.map((node, i) => {
+                    if (node.type === 'image') return image(node, depth);
+                    const tag = depth === 0 ? 'h2' : depth === 1 ? 'h3' : 'p';
+                    const anchor = 'l' + (++n);
+                    if (depth < 2) toc.push({ depth, anchor, text: C.plain(node.text) });
+                    const r = rules[node.id] || {};
+                    const css = ruleCss(r);
+                    if (depth > 1) css.push(`margin-left:${(depth - 1) * 1.5}rem`);
+                    if (o.ruleLooks && r.space) css.push(`margin-top:${r.space}px`);
+                    const lineStyle = r.label || style;
+                    const num = o.labels && lineStyle !== 'default' && lineStyle !== 'none' && lineStyle !== 'numbered' ? C.marker(lineStyle, depth, i, '') : '';
+                    let html = `<${tag} id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${num ? `<span class="rlabel">${num}</span>` : ''}${node.text || ''}</${tag}>`;
+                    html += comment(node, `margin-left:${Math.max(0, depth - 1) * 1.5}rem`);
+                    if (node.children && node.children.length) html += reportWalk(node.children, depth + 1);
+                    return `<section class="sec${depth === 0 ? ' top' : ''}">${html}</section>`;
+                }).join('\n');
+
+                const body = o.look === 'report' ? reportWalk(tree, 0) : `<div class="outline${o.guides ? ' guides' : ''}${o.labels ? '' : ' nolabels'}">${outlineWalk(tree, 0, '')}</div>`;
+                const contents = o.contents && toc.length ? `<nav class="contents"><div class="contents-title">Contents</div>${toc.map(t => `<div style="margin-left:${t.depth * 1.5}rem"><a href="#${t.anchor}">${C.escapeHtml(t.text)}</a></div>`).join('')}</nav>` : '';
                 const q = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+                // Header and footer words, with MORE's "hot stamps": {page} {pages} {date} {time} {title}.
+                const now = new Date();
+                const stamp = (words) => {
+                    const fixed = { date: now.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }), time: now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), title: C.plain(exportTitle()) };
+                    return String(words).split(/(\{(?:page|pages|date|time|title)\})/i).filter(Boolean).map(part => {
+                        const k = (part.match(/^\{(\w+)\}$/) || [])[1];
+                        if (!k) return q(part);
+                        const key = k.toLowerCase();
+                        return key === 'page' ? 'counter(page)' : key === 'pages' ? 'counter(pages)' : q(fixed[key]);
+                    }).join(' ');
+                };
+                const margin = o.margins === 'narrow' ? '1.2cm' : o.margins === 'wide' ? '3cm' : o.margins === 'custom' ? (/^\s*\d+(\.\d+)?\s*(cm|mm|in|pt)\s*$/.test(o.marginSize || '') ? o.marginSize.replace(/\s+/g, '') : '2cm') : '2cm';
+                const face = o.face === 'serif' ? 'Georgia, "Times New Roman", serif' : 'system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
+                const pt = { small: '10pt', normal: '11.5pt', large: '13pt' }[o.textSize] || '11.5pt';
                 const pageCss = forPrint ? `
-  @page { margin: 2cm;
-    ${o.header ? `@top-center { content: ${q(o.header)}; font: 10pt Georgia, serif; color: #6b6355; }` : ''}
-    ${o.footer ? `@bottom-left { content: ${q(o.footer)}; font: 10pt Georgia, serif; color: #6b6355; }` : ''}
-    ${o.pageNumbers ? `@bottom-right { content: "Page " counter(page) " of " counter(pages); font: 10pt Georgia, serif; color: #6b6355; }` : ''} }
+  @page { margin: ${margin};
+    ${o.header ? `@top-center { content: ${stamp(o.header)}; font: 9pt ${face}; color: #666; }` : ''}
+    ${o.footer ? `@bottom-left { content: ${stamp(o.footer)}; font: 9pt ${face}; color: #666; }` : ''}
+    ${o.pageNumbers ? `@bottom-right { content: "Page " counter(page) " of " counter(pages); font: 9pt ${face}; color: #666; }` : ''} }
   ${o.skipFirst ? `@page :first { @top-center { content: none; } @bottom-left { content: none; } @bottom-right { content: none; } }` : ''}
-  body { margin: 0 auto; }` : '';
+  body { margin: 0 auto; padding: 0; max-width: none; }` : '';
                 return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>${C.escapeHtml(C.plain(exportTitle()))}</title>
 <style>
-  body { font-family: Georgia, serif; max-width: 800px; margin: 3rem auto; padding: 0 2rem; color: #2c2416; line-height: 1.6; }
-  h1 { font-size: 2.2rem; color: #d4622f; border-bottom: 3px solid #d4622f; padding-bottom: 0.5rem; }
-  h2 { font-size: 1.5rem; color: #d4622f; margin-top: 2rem; }
-  h3 { font-size: 1.2rem; color: #6b6355; margin-top: 1.5rem; }
-  p { margin: 0.5rem 0; }
-  .comment { color: #6b6355; font-style: italic; border-left: 3px solid #6b6355; padding-left: 0.75rem; }
-  .contents { margin: 1rem 0 2rem; padding: 0.5rem 1rem; border: 1px solid #d4cbb8; }
-  .contents h2 { margin-top: 0.5rem; }
-  .contents a { color: #2c2416; text-decoration: none; }
+  body { font-family: ${face}; font-size: ${pt}; max-width: 800px; margin: 3rem auto; padding: 0 2rem; color: #111; line-height: 1.45; }
+  h1 { font-size: 1.6em; font-weight: 700; margin: 0 0 0.9em; padding-bottom: 0.3em; border-bottom: 1px solid #ccc; }
+  .comment { color: #555; font-style: italic; border-left: 2px solid #bbb; padding-left: 0.5em; margin: 0.1em 0 0.3em; white-space: pre-wrap; }
+  .outline .line { display: flex; align-items: baseline; gap: 0.45em; margin: 0.18em 0; }
+  .outline .line.top { margin-top: 0.45em; }
+  .outline .label { flex: none; min-width: 0.8em; color: #444; font-variant-numeric: tabular-nums; }
+  .outline .label.dot { color: #999; }
+  .outline .body { flex: 1; min-width: 0; }
+  .outline .words { break-inside: avoid; }
+  .outline .kids { margin-top: 0.1em; }
+  .outline.guides .kids { border-left: 1px solid #ddd; padding-left: 0.6em; margin-left: -0.6em; }
+  .outline.nolabels .kids { margin-left: 1.2em; }
+  .outline.nolabels.guides .kids { margin-left: 0.6em; }
+  h2 { font-size: 1.3em; margin: 1.4em 0 0.4em; }
+  h3 { font-size: 1.1em; margin: 1em 0 0.3em; }
+  p { margin: 0.35em 0; }
+  .rlabel { margin-right: 0.5em; color: #444; }
+  .contents { margin: 0 0 1.5em; padding: 0.5em 1em; border: 1px solid #ddd; }
+  .contents-title { font-weight: 700; margin-bottom: 0.3em; }
+  .contents a { color: #111; text-decoration: none; }
+  /* Pages: never split a line's words or a comment; keep a line with the first line under it. */
+  .words, .comment, h2, h3, p { break-inside: avoid; }
+  .words, h2, h3 { break-after: avoid; }
+  ${o.keepTogether ? `.outline .line, .sec { break-inside: avoid; }` : ''}
+  ${o.newPageTop ? `.outline > .line.top ~ .line.top, .sec.top ~ .sec.top, nav.contents + .outline > .line.top:first-child, nav.contents + .sec.top { break-before: page; }` : ''}
+  ${o.blackOnly ? `body, body * { color: #000 !important; } .comment, .outline.guides .kids { border-color: #000 !important; }` : ''}
   ${pageCss}
 </style>
 </head>
 <body>
-<h1 style="font-size:2.8rem;border-bottom:4px solid #d4622f;padding-bottom:0.75rem">${C.escapeHtml(C.plain(exportTitle()))}</h1>
+<h1>${C.escapeHtml(C.plain(exportTitle()))}</h1>
 ${contents}
 ${body}
 </body>
@@ -2439,12 +2504,23 @@ ${body}
                                     <label>Levels <input type="number" min="1" max="20" value={exportOpts.fromLevel} onChange={e => setExportOpts({ ...exportOpts, fromLevel: Math.max(1, +e.target.value || 1) })} /> to <input type="number" min="1" max="20" placeholder="all" value={exportOpts.toLevel} onChange={e => setExportOpts({ ...exportOpts, toLevel: e.target.value })} /></label>
                                     <label><input type="checkbox" checked={exportOpts.openOnly} onChange={e => setExportOpts({ ...exportOpts, openOnly: e.target.checked })} /> Only lines open on screen</label>
                                     <label><input type="checkbox" checked={exportOpts.comments} onChange={e => setExportOpts({ ...exportOpts, comments: e.target.checked })} /> Include comments</label>
+                                    <label className={exportOpts.comments ? '' : 'off'}>Comments on levels <input type="number" min="1" max="20" disabled={!exportOpts.comments} value={exportOpts.commentFrom} onChange={e => setExportOpts({ ...exportOpts, commentFrom: Math.max(1, +e.target.value || 1) })} /> to <input type="number" min="1" max="20" placeholder="all" disabled={!exportOpts.comments} value={exportOpts.commentTo} onChange={e => setExportOpts({ ...exportOpts, commentTo: e.target.value })} /></label>
                                 </div>
                                 <div>
                                     <b>Printing and HTML</b>
+                                    <label>Look <select value={exportOpts.look} onChange={e => setExportOpts({ ...exportOpts, look: e.target.value })}><option value="outline">Outline (as on screen)</option><option value="report">Report (top lines as headings)</option></select></label>
+                                    <label>Type <select value={exportOpts.face} onChange={e => setExportOpts({ ...exportOpts, face: e.target.value })}><option value="sans">Plain (sans serif)</option><option value="serif">Book (serif)</option></select> <select value={exportOpts.textSize} onChange={e => setExportOpts({ ...exportOpts, textSize: e.target.value })}><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></label>
+                                    <label><input type="checkbox" checked={exportOpts.labels} onChange={e => setExportOpts({ ...exportOpts, labels: e.target.checked })} /> Numbers or bullets (the outline style)</label>
+                                    <label className={exportOpts.look === 'outline' ? '' : 'off'}><input type="checkbox" disabled={exportOpts.look !== 'outline'} checked={exportOpts.guides} onChange={e => setExportOpts({ ...exportOpts, guides: e.target.checked })} /> Thin lines showing the levels</label>
+                                    <label><input type="checkbox" checked={exportOpts.ruleLooks} onChange={e => setExportOpts({ ...exportOpts, ruleLooks: e.target.checked })} /> Colours and sizes from Rules</label>
+                                    <label><input type="checkbox" checked={exportOpts.blackOnly} onChange={e => setExportOpts({ ...exportOpts, blackOnly: e.target.checked })} /> Black only (every colour prints black)</label>
+                                    <label>Margins <select value={exportOpts.margins} onChange={e => setExportOpts({ ...exportOpts, margins: e.target.value })}><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option><option value="custom">Type a size</option></select>{exportOpts.margins === 'custom' && <input type="text" value={exportOpts.marginSize} placeholder="2cm or 1in" title="A size in cm, mm, in or pt, such as 2.5cm or 1in" onChange={e => setExportOpts({ ...exportOpts, marginSize: e.target.value })} />}</label>
+                                    <label><input type="checkbox" checked={exportOpts.keepTogether} onChange={e => setExportOpts({ ...exportOpts, keepTogether: e.target.checked })} /> Keep each line with the lines under it, when they fit on a page</label>
+                                    <label><input type="checkbox" checked={exportOpts.newPageTop} onChange={e => setExportOpts({ ...exportOpts, newPageTop: e.target.checked })} /> Each top line starts a new page</label>
                                     <label><input type="checkbox" checked={exportOpts.contents} onChange={e => setExportOpts({ ...exportOpts, contents: e.target.checked })} /> Contents list at the top</label>
-                                    <label>Header <input type="text" value={exportOpts.header} placeholder="(none)" onChange={e => setExportOpts({ ...exportOpts, header: e.target.value })} /></label>
-                                    <label>Footer <input type="text" value={exportOpts.footer} placeholder="(none)" onChange={e => setExportOpts({ ...exportOpts, footer: e.target.value })} /></label>
+                                    <label>Header <input type="text" value={exportOpts.header} placeholder="(none)" title="Words at the top of every page. {page} {pages} {date} {time} {title} put in the page number, the number of pages, today's date, the time, the outline's name." onChange={e => setExportOpts({ ...exportOpts, header: e.target.value })} /></label>
+                                    <label>Footer <input type="text" value={exportOpts.footer} placeholder="(none)" title="Words at the bottom of every page. {page} {pages} {date} {time} {title} put in the page number, the number of pages, today's date, the time, the outline's name." onChange={e => setExportOpts({ ...exportOpts, footer: e.target.value })} /></label>
+                                    <p className="side-note">In the header and footer, {'{page}'} {'{pages}'} {'{date}'} {'{time}'} {'{title}'} put in the page number, the number of pages, today's date, the time and the outline's name.</p>
                                     <label><input type="checkbox" checked={exportOpts.pageNumbers} onChange={e => setExportOpts({ ...exportOpts, pageNumbers: e.target.checked })} /> Page numbers</label>
                                     <label><input type="checkbox" checked={exportOpts.skipFirst} onChange={e => setExportOpts({ ...exportOpts, skipFirst: e.target.checked })} /> No header, footer or number on the first page</label>
                                 </div>

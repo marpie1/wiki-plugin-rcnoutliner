@@ -1169,6 +1169,8 @@
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 <!-- END more-outliner-core -->
+    <!-- Snapshot (File menu) writes the outline into this script, so one .html file carries MORE and the outline together. -->
+    <script id="more-snapshot">window.EMBEDDED_OUTLINE = null;</script>
     <script type="text/babel">
         const { useState, useRef, useEffect, useLayoutEffect, useMemo } = React;
         const C = window.MoreCore;
@@ -1539,7 +1541,10 @@
             );
         }
 
-        const LS_KEY = 'rcn-outliner';
+        // Where the outline is kept in the browser between visits. A snapshot keeps its own, so opening one
+        // never replaces the outline MORE (or another snapshot) has kept in the same browser.
+        const SNAP = window.EMBEDDED_OUTLINE && window.EMBEDDED_OUTLINE.outline ? window.EMBEDDED_OUTLINE : null;
+        const LS_KEY = SNAP ? 'rcn-outliner-snapshot-' + SNAP.snapshotId : 'rcn-outliner';
         const LIB_KEY = 'rcn-outliner-rule-library';
 
         const migrateText = (text) => {
@@ -1557,7 +1562,13 @@
                 return data;
             } catch(e) { return null; }
         };
-        const lsData = loadFromLocalStorage();
+        // A snapshot opens on the outline inside it. After the first opening the reader's own changes,
+        // kept in the browser as usual, win, so a reload does not throw their work away.
+        const lsData = (() => {
+            const own = loadFromLocalStorage();
+            if (!SNAP || own) return own;
+            return { ...SNAP, outline: migrateNodes(SNAP.outline) };
+        })();
         const pick = (k, d) => lsData && lsData[k] !== undefined ? lsData[k] : d;
 
         function App() {
@@ -1617,7 +1628,7 @@
             const [notice, setNotice] = useState('');
             const noticeTimer = useRef(null);
             const clipRef = useRef(null);
-            const [exportOpts, setExportOpts] = useState({ what: 'all', fromLevel: 1, toLevel: '', openOnly: false, comments: true, contents: false, header: '', footer: '', pageNumbers: true, skipFirst: true, look: 'outline', labels: true, guides: true, textSize: 'normal', face: 'sans', ruleLooks: true, commentFrom: 1, commentTo: '', margins: 'normal', marginSize: '2cm', blackOnly: false, keepTogether: true, newPageTop: false });
+            const [exportOpts, setExportOpts] = useState({ what: 'all', fromLevel: 1, toLevel: '', openOnly: false, comments: true, contents: false, header: '', footer: '', pageNumbers: true, skipFirst: true, look: 'outline', labels: true, guides: true, textSize: 'normal', face: 'sans', ruleLooks: true, commentFrom: 1, commentTo: '', mdAs: 'folds', margins: 'normal', marginSize: '2cm', blackOnly: false, keepTogether: true, newPageTop: false });
             const [importOpts, setImportOpts] = useState({ how: 'add', text: '' });
 
             const say = (msg) => { setNotice(msg); clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 4000); };
@@ -2045,15 +2056,51 @@
                 .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
             const exportToMarkdown = () => {
-                const walk = (nodes, depth) => nodes.map(node => {
-                    if (node.type === 'image') return `![${node.alt || ''}](${node.src.length < 300 ? node.src : node.alt || 'image'})`;
-                    const text = htmlToMarkdown(node.text || '');
-                    let block = depth === 0 ? `# ${text}` : depth === 1 ? `## ${text}` : depth === 2 ? `### ${text}` : `${'  '.repeat(depth - 3)}- ${text}`;
-                    if (node.comment && node.comment.trim()) block += `\n> ${node.comment.trim()}`;
-                    if (node.children && node.children.length > 0) block += '\n' + walk(node.children, depth + 1);
+                // Outline look: one nested list, each level two spaces in, a comment as an indented line
+                // under its line. Report look: the top two levels as headings under the title, the rest as a
+                // nested list under them. Either way every line keeps its level.
+                const how = exportOpts.mdAs || 'folds';
+                const pic = (node) => `![${node.alt || ''}](${node.src.length < 300 ? node.src : node.alt || 'image'})`;
+                // A comment in italics, each of its lines at the given indent; '' when there is none.
+                const note = (node, pad) => (node.comment || '').trim().split('\n').map(l => l.trim()).filter(Boolean).map(l => `${pad}*${l}*`).join('  \n');
+                const list = (nodes, indent) => nodes.map(node => {
+                    const pad = '  '.repeat(indent);
+                    if (node.type === 'image') return `${pad}- ${pic(node)}`;
+                    const c = note(node, pad + '  ');
+                    // two spaces end the line, so the comment starts a new line inside the same list item
+                    let item = `${pad}- ${htmlToMarkdown(node.text || '')}` + (c ? '  \n' + c : '');
+                    if (node.children && node.children.length) item += '\n' + list(node.children, indent + 1);
+                    return item;
+                }).join('\n');
+                const heads = (nodes, depth) => nodes.map(node => {
+                    if (node.type === 'image') return pic(node);
+                    const c = note(node, '');
+                    let block = `${'#'.repeat(depth + 2)} ${htmlToMarkdown(node.text || '')}` + (c ? '\n\n' + c : '');
+                    if (node.children && node.children.length) block += '\n\n' + (depth === 0 ? heads(node.children, 1) : list(node.children, 0));
                     return block;
                 }).join('\n\n');
-                download(`${slugOf(exportTitle())}.md`, `# ${C.plain(exportTitle())}\n\n` + walk(exportTree(), 0) + '\n', 'text/markdown');
+                // Folding boxes: Obsidian callouts. A line with lines under it is a box that opens and closes
+                // (+ open, - closed, as it is on screen); each level is one more '>' and sits inside the box above.
+                const folds = (nodes, k) => nodes.map(node => {
+                    const lead = '> '.repeat(k), inner = '> '.repeat(k + 1);
+                    if (node.type === 'image') return `${lead}${pic(node)}`;
+                    const words = htmlToMarkdown(node.text || '').replace(/\n+/g, ' ');
+                    if (!(node.children && node.children.length)) {
+                        const c = note(node, lead + '  ');
+                        return `${lead}- ${words}` + (c ? '  \n' + c : '');
+                    }
+                    const c = note(node, inner);
+                    const open = expanded[node.id] !== false;
+                    return `${lead}> [!note]${open ? '+' : '-'} ${words}` + (c ? '\n' + c : '') + '\n' + folds(node.children, k + 1);
+                }).reduce((out, block, i, all) => {
+                    // a box needs an empty line (at its own level) before and after it; list lines sit together
+                    if (!i) return block;
+                    const isBox = (b) => b.startsWith('> '.repeat(k) + '> [!note]');
+                    return out + '\n' + (isBox(block) || isBox(all[i - 1]) ? ('> '.repeat(k).trimEnd() + '\n') : '') + block;
+                }, '');
+                const tree = exportTree();
+                const body = how === 'headings' ? heads(tree, 0) : how === 'list' ? list(tree, 0) : folds(tree, 0);
+                download(`${slugOf(exportTitle())}.md`, `# ${C.plain(exportTitle())}\n\n` + body + '\n', 'text/markdown');
             };
 
             // The printed page (and the HTML export). Two looks:
@@ -2100,12 +2147,11 @@
                     if (depth < 2) toc.push({ depth, anchor, text: C.plain(node.text) });
                     const r = rules[node.id] || {};
                     const css = ruleCss(r);
-                    if (depth > 1) css.push(`margin-left:${(depth - 1) * 1.5}rem`);
                     if (o.ruleLooks && r.space) css.push(`margin-top:${r.space}px`);
                     const lineStyle = r.label || style;
                     const num = o.labels && lineStyle !== 'default' && lineStyle !== 'none' && lineStyle !== 'numbered' ? C.marker(lineStyle, depth, i, '') : '';
                     let html = `<${tag} id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${num ? `<span class="rlabel">${num}</span>` : ''}${node.text || ''}</${tag}>`;
-                    html += comment(node, `margin-left:${Math.max(0, depth - 1) * 1.5}rem`);
+                    html += comment(node);
                     if (node.children && node.children.length) html += reportWalk(node.children, depth + 1);
                     return `<section class="sec${depth === 0 ? ' top' : ''}">${html}</section>`;
                 }).join('\n');
@@ -2157,6 +2203,8 @@
   h3 { font-size: 1.1em; margin: 1em 0 0.3em; }
   p { margin: 0.35em 0; }
   .rlabel { margin-right: 0.5em; color: #444; }
+  /* Report: each level steps in under the one above, its comment with it. */
+  .sec .sec { margin-left: 1.6em; }
   .contents { margin: 0 0 1.5em; padding: 0.5em 1em; border: 1px solid #ddd; }
   .contents-title { font-weight: 700; margin-bottom: 0.3em; }
   .contents a { color: #111; text-decoration: none; }
@@ -2196,12 +2244,14 @@ ${body}
                         const comment = node.comment && node.comment.trim()
                             ? `<div style="margin:0.2rem 0 0.2rem 1.5rem;color:#6b6355;font-style:italic;border-left:3px solid #6b6355;padding-left:0.5rem;font-size:0.9em">${C.escapeHtml(node.comment.trim())}</div>` : '';
                         const hasChildren = node.children && node.children.length > 0;
+                        // Lines under a line sit in a box 1.2rem in from it, so each level steps in under the one above.
+                        const kids = hasChildren ? `<div style="margin-left:1.2rem">${buildHtml(node.children, depth + 1)}</div>` : '';
+                        const words = depth === 0 ? `<strong>${text}</strong>` : text;
                         if (useCollapsible && hasChildren) {
                             const isOpen = expandedState[node.id] !== false;
-                            html += `<details${isOpen ? ' open' : ''} style="margin-left:${depth * 1.2}rem"><summary style="cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:0.4rem"><span style="font-size:0.7em;color:#888">▶</span>${depth === 0 ? `<strong>${text}</strong>` : text}</summary>${comment}${buildHtml(node.children, 0)}</details>`;
+                            html += `<details${isOpen ? ' open' : ''}><summary style="cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:0.4rem"><span style="font-size:0.7em;color:#888">▶</span>${words}</summary>${comment}${kids}</details>`;
                         } else {
-                            html += `<div style="margin-left:${depth * 1.2}rem;padding:1px 0">${depth === 0 ? `<strong>${text}</strong>` : text}</div>${comment}`;
-                            if (hasChildren) html += buildHtml(node.children, depth + 1);
+                            html += `<div style="padding:1px 0">${words}</div>${comment}${kids}`;
                         }
                     });
                     return html;
@@ -2245,6 +2295,35 @@ ${body}
                     (pos) => doSave({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy) }),
                     () => doSave(null), { timeout: 5000 });
                 else doSave(null);
+            };
+            // Snapshot: this page and the outline in one .html file that opens anywhere, with no internet.
+            // React, React DOM and Babel are fetched once and written into the file; in a snapshot they are already there.
+            const makeSnapshot = async () => {
+                say('Making the snapshot…');
+                try {
+                    const now = new Date().toISOString();
+                    const data = { outline, expanded, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, docRules, savedAt: now, snapshotId: now };
+                    const doc = document.documentElement.cloneNode(true);
+                    const root = doc.querySelector('#root'); if (root) root.innerHTML = '';
+                    doc.querySelectorAll('body > iframe, body > input[type="file"], script:not([data-page])').forEach(el => el.remove());
+                    for (const sc of [...doc.querySelectorAll('script[src]')]) {
+                        const r = await fetch(sc.src);
+                        if (!r.ok) throw new Error('could not fetch ' + sc.src);
+                        const code = (await r.text()).replace(/<\/script/gi, '<\\/script');
+                        const inline = document.createElement('script');
+                        inline.setAttribute('data-from', sc.src);
+                        inline.setAttribute('data-page', '');
+                        inline.textContent = code;
+                        sc.replaceWith(inline);
+                    }
+                    const slot = doc.querySelector('#more-snapshot');
+                    slot.textContent = 'window.EMBEDDED_OUTLINE = ' + JSON.stringify(data).replace(/</g, '\\u003c') + ';';
+                    doc.querySelector('title').textContent = C.plain(title) + ' (MORE Outliner)';
+                    download(`${slugOf(C.plain(title)) || 'outline'}-more.html`, '<!DOCTYPE html>\n' + doc.outerHTML, 'text/html');
+                    say('Snapshot saved: one file with MORE and this outline. It opens in any browser, with no internet.');
+                } catch (e) {
+                    say('Could not make the snapshot: ' + e.message + '. The first snapshot needs the internet once.');
+                }
             };
             const applyLoaded = (data) => {
                 if (data.outline) { const o = migrateNodes(data.outline); setOutline(o); resetHistory(o); }
@@ -2517,6 +2596,7 @@ ${body}
                                     <label>Margins <select value={exportOpts.margins} onChange={e => setExportOpts({ ...exportOpts, margins: e.target.value })}><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option><option value="custom">Type a size</option></select>{exportOpts.margins === 'custom' && <input type="text" value={exportOpts.marginSize} placeholder="2cm or 1in" title="A size in cm, mm, in or pt, such as 2.5cm or 1in" onChange={e => setExportOpts({ ...exportOpts, marginSize: e.target.value })} />}</label>
                                     <label><input type="checkbox" checked={exportOpts.keepTogether} onChange={e => setExportOpts({ ...exportOpts, keepTogether: e.target.checked })} /> Keep each line with the lines under it, when they fit on a page</label>
                                     <label><input type="checkbox" checked={exportOpts.newPageTop} onChange={e => setExportOpts({ ...exportOpts, newPageTop: e.target.checked })} /> Each top line starts a new page</label>
+                                    <label>Markdown as <select value={exportOpts.mdAs} onChange={e => setExportOpts({ ...exportOpts, mdAs: e.target.value })}><option value="folds">Boxes that open and close (Obsidian)</option><option value="list">Indented list</option><option value="headings">Headings, then a list</option></select></label>
                                     <label><input type="checkbox" checked={exportOpts.contents} onChange={e => setExportOpts({ ...exportOpts, contents: e.target.checked })} /> Contents list at the top</label>
                                     <label>Header <input type="text" value={exportOpts.header} placeholder="(none)" title="Words at the top of every page. {page} {pages} {date} {time} {title} put in the page number, the number of pages, today's date, the time, the outline's name." onChange={e => setExportOpts({ ...exportOpts, header: e.target.value })} /></label>
                                     <label>Footer <input type="text" value={exportOpts.footer} placeholder="(none)" title="Words at the bottom of every page. {page} {pages} {date} {time} {title} put in the page number, the number of pages, today's date, the time, the outline's name." onChange={e => setExportOpts({ ...exportOpts, footer: e.target.value })} /></label>
@@ -2659,6 +2739,7 @@ ${body}
                             <button className="btn" onClick={newDocument}>📄 New</button>
                             <button className="btn" onClick={saveOutline}>💾 Save</button>
                             <button className="btn" onClick={loadOutline}>📂 Load</button>
+                            <button className="btn" onClick={makeSnapshot} title="Save one .html file with MORE and this outline inside. Send it to anyone: it opens in their browser, with no internet and nothing to install.">📦 Snapshot</button>
                             <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in OPML or indented text">⇣ Import…</button>
                             <button className="btn" onClick={() => setPanel(panel === 'export' ? null : 'export')} title="Print, or export as HTML, Markdown, OPML, FedWiki or text">🖨 Export / Print…</button>
                             <button className="btn" onClick={insertImageNode} title="Insert image (PNG, SVG, JPG…)">🖼 Image</button>
@@ -2820,5 +2901,7 @@ ${body}
 
         ReactDOM.render(<App />, document.getElementById('root'));
     </script>
+    <!-- Marks the page's own scripts before Babel adds its compiled copy, so Snapshot saves only these. -->
+    <script>document.querySelectorAll('script').forEach(function (s) { s.setAttribute('data-page', ''); });</script>
 </body>
 </html>

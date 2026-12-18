@@ -244,6 +244,11 @@
         .manual-link:hover { color: var(--accent); border-color: var(--accent); }
         .saved-stamp { font-size: 0.7rem; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; opacity: 0.75; line-height: 1.3; }
         .node-image-wrap { padding: 0.4rem 0 0.2rem; }
+        .node-plugin-wrap { padding: 0.4rem 0 0.2rem; max-width: 760px; font-family: system-ui, sans-serif; font-size: 14px; }
+        .plugin-box .item { position: relative; }
+        .plugin-box svg { max-width: 100%; height: auto; }
+        textarea.rcn-host-text { width: 100%; min-height: 5rem; font: 13px/1.4 ui-monospace, monospace; margin-top: 4px; }
+        .rcn-host-error { color: #92400e; font-size: 0.85em; }
         .node-image { max-width: 100%; display: block; border: 2px solid var(--border); background: #fafafa; }
         .node-image-controls { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.35rem; font-size: 0.7rem; color: var(--text-secondary); }
         .node-image-size-row { display: flex; align-items: center; gap: 0.5rem; }
@@ -1489,6 +1494,105 @@
 <!-- END more-outliner-core -->
     <!-- Snapshot (File menu) writes the outline into this script, so one .html file carries MORE and the outline together. -->
     <script id="more-snapshot">window.EMBEDDED_OUTLINE = null;</script>
+    <!-- RCN plugin host: wiki items (a Graph drawing...) live on outline lines and are run by the
+         wiki plugin's own code, the same file the wiki runs. The Outliner plays the small part of
+         the wiki the plugins need: save an item, the double-click text box, follow a page link.
+         Test with Graph only (Dec 2026). Marc Pierson and Claude Opus 5.5. MIT licence. -->
+    <script>
+    (function () {
+        var LOCAL = /(^|\.)localhost$|^127\.0\.0\.1$/.test(location.hostname);
+        var WIKI = 'https://marc.relocalizecreativity.net';          // where plugin code and page links go
+        var JQUERY = 'https://code.jquery.com/jquery-3.7.1.min.js';
+        // Which item types run live here, and where each plugin's code comes from.
+        var PLUGINS = {
+            rcngraph: LOCAL ? '/wiki-plugin-rcn-graph/client/rcngraph.js' : WIKI + '/plugins/rcngraph/rcngraph.js'
+        };
+        var loading = {}, boxes = {};   // boxes: item id -> { save(item) }
+
+        function script(src) {
+            if (!loading[src]) loading[src] = new Promise(function (ok, no) {
+                var s = document.createElement('script');
+                s.src = src; s.onload = ok; s.onerror = function () { delete loading[src]; no(new Error('Could not load ' + src)); };
+                document.head.appendChild(s);
+            });
+            return loading[src];
+        }
+        function slug(name) { return String(name).replace(/\s/g, '-').replace(/[^A-Za-z0-9-]/g, '').toLowerCase(); }
+        function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+        function boxFor($item, id) {
+            if (id && boxes[id]) return boxes[id];
+            var el = $item && $item.closest ? $item.closest('.rcn-host-item').get(0) : null;
+            return el ? boxes[el.getAttribute('data-id')] : null;
+        }
+
+        // The wiki, as far as the plugins use it.
+        var wiki = window.wiki = window.wiki || {};
+        wiki.debug = wiki.debug || false;
+        wiki.pageHandler = wiki.pageHandler || {};
+        wiki.pageHandler.put = function ($page, action) {
+            if (!action || action.type !== 'edit' || !action.item) return;
+            var b = boxFor(null, action.id);
+            if (b) b.save(JSON.parse(JSON.stringify(action.item)));
+        };
+        wiki.doInternalLink = function (title, $page, site) {
+            window.open((site ? 'https://' + site.replace(/^https?:\/\//, '') : WIKI) + '/view/' + slug(title), '_blank');
+        };
+        wiki.resolveLinks = function (text) {
+            return esc(text).replace(/\[\[([^\]]+)\]\]/g, function (m, t) { return '<a class="internal" href="' + WIKI + '/view/' + slug(t) + '" target="_blank">' + t + '</a>'; })
+                .replace(/\[(https?:\/\/\S+) ([^\]]+)\]/g, '<a href="$1" target="_blank">$2</a>');
+        };
+        wiki.getScript = function (url, cb) { script(url).then(function () { if (cb) cb(); }); };
+        wiki.newPage = function (json) { return json; };
+        wiki.showResult = function (page) {
+            var p = page && page.title !== undefined ? page : (page && page.page) || page;
+            var blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' });
+            var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = slug((p && p.title) || 'page') + '.json';
+            document.body.appendChild(a); a.click(); a.remove();
+        };
+        wiki.lineup = wiki.lineup || { atKey: function () { return null; } };
+        wiki.doPlugin = function ($item, item) { var b = boxFor($item, item.id); if (b) b.draw(item); };
+        // The text box a double-click opens on the wiki: the item's words.
+        wiki.textEditor = function ($item, item) {
+            var b = boxFor($item, item.id);
+            if (!b) return;
+            var ta = document.createElement('textarea');
+            ta.className = 'rcn-host-text'; ta.value = item.text || '';
+            ta.placeholder = 'The item\'s words. Click away to keep them, Esc to leave them as they were.';
+            $item.after(ta); ta.focus();
+            var done = false, finish = function (keep) {
+                if (done) return; done = true;
+                var t = ta.value; ta.remove();
+                if (keep && t !== (item.text || '')) { item.text = t; b.save(JSON.parse(JSON.stringify(item))); }
+            };
+            ta.addEventListener('blur', function () { finish(true); });
+            ta.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Escape') finish(false); });
+        };
+
+        window.RcnPluginHost = {
+            handles: function (type) { return Object.prototype.hasOwnProperty.call(PLUGINS, type); },
+            // Draw an item into el with its plugin. save(item) is called with the changed item.
+            mount: function (el, item, save) {
+                var id = item.id;
+                el.innerHTML = '<div class="page rcn-host-page"><div class="story"><div class="item rcn-host-item"></div></div></div>';
+                var itemEl = el.querySelector('.rcn-host-item');
+                itemEl.setAttribute('data-id', id);
+                itemEl.classList.add(item.type);
+                var mine = JSON.parse(JSON.stringify(item));
+                var box = boxes[id] = {
+                    save: function (changed) { mine = changed; save(changed); },
+                    draw: function (it) { var $i = window.jQuery(itemEl); $i.empty(); var p = window.plugins[it.type]; p.emit($i, it); p.bind($i, it); }
+                };
+                (window.jQuery ? Promise.resolve() : script(JQUERY).then(function () { window.$ = window.$ || window.jQuery; }))
+                    .then(function () { window.plugins = window.plugins || {}; return window.plugins[item.type] ? null : script(PLUGINS[item.type]); })
+                    .then(function () { if (boxes[id] === box) box.draw(mine); })
+                    .catch(function (err) {
+                        itemEl.innerHTML = (item.svgString || '') + '<p class="rcn-host-error">' + esc(err.message) + '. The picture shows, but it cannot be changed here.</p>';
+                    });
+                return function () { if (boxes[id] === box) delete boxes[id]; };
+            }
+        };
+    })();
+    </script>
     <script type="text/babel">
         const { useState, useRef, useEffect, useLayoutEffect, useMemo } = React;
         const C = window.MoreCore;
@@ -1634,6 +1738,24 @@
         };
 
         // ── One line of the outline ─────────────────────────────────────
+        // A wiki item on a line (a Graph drawing...), drawn and run by its own wiki plugin.
+        // React leaves the box alone; the plugin owns what is inside it. A save from the
+        // plugin comes back through x.onFields, so Undo works and it goes back to the wiki.
+        function PluginBox({ node, x }) {
+            const boxRef = useRef(null);
+            const xRef = useRef(x);
+            xRef.current = x;
+            const item = node.wiki.item;
+            const key = item.id + ':' + (item.svgString ? item.svgString.length : 0) + ':' + JSON.stringify(item.graphJSON || '').length + ':' + (item.text || '').length;
+            useEffect(() => {
+                if (!boxRef.current) return;
+                return window.RcnPluginHost.mount(boxRef.current, item, (changed) => {
+                    xRef.current.onFields(node.id, { wiki: { ...node.wiki, item: changed } });
+                });
+            }, [key]);
+            return <div className="plugin-box" ref={boxRef} onKeyDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} />;
+        }
+
         function OutlineNode({ node, depth, index, siblingCount, numberPrefix, parentStyle, parentLabel, x }) {
             const editorRef = useRef(null);
             const nodeRef = useRef(null);
@@ -1712,7 +1834,16 @@
                             {!hasChildren && !nodeNumber && <div className="expand-space"></div>}
                         </div>
                         <div className="node-content-wrapper">
-                            {node.type === 'image' ? (
+                            {node.wiki && node.wiki.as === 'kept' && node.wiki.item && window.RcnPluginHost && window.RcnPluginHost.handles(node.wiki.item.type) ? (
+                                <div className="node-plugin-wrap">
+                                    <PluginBox node={node} x={x} />
+                                    <div className="node-actions">
+                                        <button className="action-btn" onClick={() => x.run('remove', [node.id])}>Delete</button>
+                                        {index > 0 && <button className="action-btn" onClick={() => x.run('up', [node.id])}>↑</button>}
+                                        {index < siblingCount - 1 && <button className="action-btn" onClick={() => x.run('down', [node.id])}>↓</button>}
+                                    </div>
+                                </div>
+                            ) : node.type === 'image' ? (
                                 <div className="node-image-wrap">
                                     <img
                                         className="node-image"
@@ -2745,6 +2876,12 @@ ${body}
                 };
                 input.click();
             };
+            // A new Graph drawing on a line of its own, after the current line.
+            const insertDrawingNode = () => {
+                const id = Array.from({ length: 16 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+                const n = { ...C.blank('[rcngraph] A new drawing'), wiki: { as: 'kept', id, item: { type: 'rcngraph', id, text: '' } } };
+                commit(currentId && C.find(outline, currentId) ? C.insertAt(outline, [n], currentId, 'after') : outline.concat([n]));
+            };
             const handleEditorAreaDrop = (e) => {
                 const files = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/'));
                 if (files.length === 0) return;
@@ -3092,6 +3229,7 @@ ${body}
                             <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in OPML or indented text">⇣ Import…</button>
                             <button className="btn" onClick={() => setPanel(panel === 'export' ? null : 'export')} title="Print, or export as HTML, Markdown, OPML, FedWiki or text">🖨 Export / Print…</button>
                             <button className="btn" onClick={insertImageNode} title="Insert image (PNG, SVG, JPG…)">🖼 Image</button>
+                            <button className="btn" onClick={insertDrawingNode} title="A Graph Tool drawing on a line of its own, worked the same way as on a wiki page">◇ Drawing</button>
                                 </div>
                             </div>
                             <div className="sidebar-section side-tools-section">

@@ -790,6 +790,322 @@
     };
   }
 
+  // ── FedWiki pages ⇄ outlines ────────────────────────────────────────────
+  //
+  // fromFedWikiPage(page, opts) turns a wiki page (its JSON: title + story) into lines:
+  //   headings (# ## ###) become lines, and what follows a heading goes under it;
+  //   a paragraph that opens in bold ("**Section 1: Purpose** text") becomes a line
+  //     of the bold words with the rest under it, and the paragraphs after it go under
+  //     it too, until the next heading, bold opening or rule (---) (opts.leads: false turns this off);
+  //   a list goes under the paragraph just before it, one line per point, sub-points under points;
+  //   a quote ("> ...") right after a line becomes that line's comment;
+  //   any other item (a drawing, a picture, html, code...) is kept whole on a line of
+  //     its own, "[type] first words", and goes back to the wiki unchanged.
+  // Each line remembers where it came from (node.wiki). toFedWikiPage(lines, title)
+  // writes a page back: a line nobody changed gives back its item exactly, with its
+  // item id; a changed or new line is written fresh as markdown. So a page taken out
+  // and put back unchanged comes back the same, and lines made in the outliner become
+  // headings, paragraphs and lists:
+  //   a line with lines under it becomes a heading (## then ###, opts.headingLevels deep);
+  //   deeper, it becomes a paragraph, and lines under it that have nothing under them
+  //     become one list;
+  //   a comment becomes a quote ("> ") after its line; a blank line in a comment starts a new quote.
+
+  function wikiSlug(name) { return String(name).replace(/\s/g, '-').replace(/[^A-Za-z0-9-]/g, '').toLowerCase(); }
+
+  function wikiItemId() {
+    var s = ''; for (var i = 0; i < 16; i++) s += '0123456789abcdef'[Math.floor(Math.random() * 16)];
+    return s;
+  }
+
+  function decodeEntities(s) {
+    return String(s).replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'").replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(+n); }).replace(/&amp;/g, '&');
+  }
+
+  // Words from the wiki → the small HTML a line holds (strong, em, code, a).
+  function wikiInlineToHtml(md, type, site) {
+    var keep = [], hold = function (h) { keep.push(h); return '\u0001' + (keep.length - 1) + '\u0002'; };
+    var link = function (name) {
+      return hold('<a class="wiki" href="' + (site || '') + '/view/' + wikiSlug(name) + '" target="_blank">' + escapeHtml(name) + '</a>');
+    };
+    var s = String(md || '');
+    s = s.replace(/\[\[([^\]]+)\]\]/g, function (m, name) { return link(name); });
+    if (type === 'paragraph') {
+      s = s.replace(/\[(https?:\/\/\S+) ([^\]]+)\]/g, function (m, url, words) { return hold('<a href="' + escapeHtml(url) + '" target="_blank">' + escapeHtml(words) + '</a>'); });
+      s = escapeHtml(s);
+    } else {
+      s = s.replace(/`([^`]+)`/g, function (m, c) { return hold('<code>' + escapeHtml(c) + '</code>'); });
+      s = s.replace(/\[([^\]]+)\]\((\S+?)\)/g, function (m, words, url) { return hold('<a href="' + escapeHtml(url) + '" target="_blank">' + escapeHtml(words) + '</a>'); });
+      s = s.replace(/_{3,}/g, function (m) { return hold(m); });          // blanks to fill in, not italics
+      s = escapeHtml(s);
+      s = s.replace(/\*\*(?=\S)([\s\S]+?)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/(^|[^\w])__(?=\S)([\s\S]+?)__(?!\w)/g, '$1<strong>$2</strong>');
+      s = s.replace(/(^|[^\w*])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?![\w*])/g, '$1<em>$2</em>');
+      s = s.replace(/(^|[^\w])_(?=\S)([\s\S]*?\S)_(?!\w)/g, '$1<em>$2</em>');
+    }
+    s = s.replace(/\n/g, '<br>');
+    return s.replace(/\u0001(\d+)\u0002/g, function (m, i) { return keep[+i]; });
+  }
+
+  // A line's HTML → words for the wiki (markdown, or a paragraph item's own marks).
+  function htmlToWikiInline(html, type) {
+    var md = type !== 'paragraph';
+    var s = String(html || '');
+    s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p)>\s*<(div|p)[^>]*>/gi, '\n');
+    s = s.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, function (m, attrs, inner) {
+      var words = decodeEntities(inner.replace(/<[^>]+>/g, ''));
+      var href = decodeEntities((attrs.match(/href\s*=\s*"([^"]*)"/i) || attrs.match(/href\s*=\s*'([^']*)'/i) || [])[1] || '');
+      var slugWords = wikiSlug(words);
+      if (/class\s*=\s*["']?[^"']*\bwiki\b/i.test(attrs) || (slugWords && new RegExp('/view/' + slugWords + '$').test(href))) return '\u0001[[' + words + ']]\u0002';
+      if (!href || href === words) return '\u0001' + words + '\u0002';
+      return '\u0001' + (md ? '[' + words + '](' + href + ')' : '[' + href + ' ' + words + ']') + '\u0002';
+    });
+    if (md) {
+      s = s.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, function (m, t, inner) { return inner.trim() ? '**' + inner + '**' : inner; });
+      s = s.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, function (m, t, inner) { return inner.trim() ? '_' + inner + '_' : inner; });
+      s = s.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
+    }
+    s = s.replace(/<[^>]+>/g, '');
+    return decodeEntities(s).replace(/[\u0001\u0002]/g, '').replace(/[ \t]+\n/g, '\n').trim();
+  }
+
+  // The words a line shows for an item that goes back unchanged.
+  function keptItemLine(item) {
+    var words = plain(item.text || item.caption || '').replace(/\s+/g, ' ').trim();
+    if (words.length > 80) words = words.slice(0, 78) + '…';
+    return escapeHtml('[' + item.type + ']' + (words ? ' ' + words : ''));
+  }
+
+  var LIST_LINE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+
+  function fromFedWikiPage(page, opts) {
+    opts = opts || {};
+    var site = opts.site || '', leads = opts.leads !== false;
+    var root = [], stack = [{ level: 0, children: root }];
+    var lead = null, last = null, prevPara = null, hrBefore = null;
+    var here = function () { return lead ? lead.children : stack[stack.length - 1].children; };
+    var line = function (html, wiki) {
+      var n = blank(html); n.wiki = wiki;
+      if (hrBefore) { n.wiki.hrBefore = hrBefore; hrBefore = null; }
+      return n;
+    };
+    var extras = {};   // fields an item carries besides type, id and text (attribution: true...)
+    (page.story || []).forEach(function (item) {
+      var more = {}, any = false;
+      Object.keys(item).forEach(function (k) { if (k !== 'type' && k !== 'id' && k !== 'text') { more[k] = copy(item[k]); any = true; } });
+      if (any && item.id) extras[item.id] = more;
+    });
+    (page.story || []).forEach(function (item) {
+      var type = item.type, text = String(item.text || '');
+      if (type === 'factory') return;
+      if (type !== 'markdown' && type !== 'paragraph') {
+        var k = line(keptItemLine(item), { as: 'kept', id: item.id, item: copy(item) });
+        here().push(k); last = k; prevPara = null;
+        return;
+      }
+      var t = text.replace(/\r\n?/g, '\n').trim();
+      var lines = t.split('\n');
+      if (type === 'markdown' && /^(-{3,}|\*{3,}|_{3,})$/.test(t)) { hrBefore = { id: item.id, src: text }; lead = null; return; }
+      if (type === 'markdown' && lines.every(function (l) { return /^>/.test(l); })) {
+        var body = lines.map(function (l) { return l.replace(/^>\s?/, ''); }).join('\n').trim();
+        var words = body.replace(/^_([\s\S]*)_$/, '$1');
+        if (last && !hrBefore) {
+          words = words.replace(/\[\[([^\]]+)\]\]/g, '$1');   // a comment is plain words: link names without brackets
+          last.comment = last.comment ? last.comment + '\n\n' + words : words;
+          if (!last.wiki.notes) last.wiki.notesAt = last.children.length;   // notes after a list stay after it
+          last.wiki.notes = (last.wiki.notes || []).concat([{ id: item.id, src: text }]);
+          last.wiki.noteMade = last.comment;
+        } else {
+          var q = line(wikiInlineToHtml(words, type, site), { as: 'quote', id: item.id, src: text });
+          q.wiki.made = q.text; here().push(q); last = q; prevPara = null;
+        }
+        return;
+      }
+      var h = type === 'markdown' && lines.length === 1 && t.match(/^(#{1,6})\s+(.*)$/);
+      if (h) {
+        var level = h[1].length;
+        while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
+        var hn = line(wikiInlineToHtml(h[2], type, site), { as: 'heading', level: level, id: item.id, src: text });
+        hn.wiki.made = hn.text;
+        stack[stack.length - 1].children.push(hn);
+        stack.push({ level: level, children: hn.children });
+        lead = null; last = hn; prevPara = null;
+        return;
+      }
+      if (type === 'markdown' && t && lines.every(function (l) { return !l.trim() || LIST_LINE.test(l); })) {
+        var target = prevPara ? prevPara.children : here();
+        var made = [], levels = [{ depth: -1, children: target }], num = 0;
+        lines.filter(function (l) { return l.trim(); }).forEach(function (l) {
+          var m = l.match(LIST_LINE), depth = m[1].replace(/\t/g, '    ').length;
+          var ordered = /\d/.test(m[2]);
+          while (levels.length > 1 && levels[levels.length - 1].depth >= depth) levels.pop();
+          var n = blank((ordered ? escapeHtml(m[2]) + ' ' : '') + wikiInlineToHtml(m[3], type, site));
+          n.wiki = { as: 'list', id: item.id, ordered: ordered, made: n.text };
+          levels[levels.length - 1].children.push(n);
+          levels.push({ depth: depth, children: n.children });
+          made.push(n);
+          num++;
+        });
+        if (made.length) {
+          made[0].wiki.src = text;
+          made[0].wiki.first = true;
+          made[0].wiki.sig = listSig(made[0], target);
+          if (hrBefore) { made[0].wiki.hrBefore = hrBefore; hrBefore = null; }
+          last = prevPara || last;
+        }
+        return;
+      }
+      var b = leads && type === 'markdown' && t.match(/^\*\*([^*\n]{1,120}?)\*\*[ \t]*([\s\S]*)$/);
+      if (b) {
+        var ln = line('<strong>' + wikiInlineToHtml(b[1].trim(), type, site) + '</strong>', { as: 'lead', id: item.id, src: text });
+        ln.wiki.made = ln.text;
+        if (b[2].trim()) {
+          var rest = blank(wikiInlineToHtml(b[2].trim(), type, site));
+          rest.wiki = { as: 'rest', id: item.id, made: rest.text };
+          ln.children.push(rest);
+          ln.wiki.restMade = rest.text;
+        }
+        stack[stack.length - 1].children.push(ln);
+        lead = ln; last = ln; prevPara = null;
+        return;
+      }
+      var p = line(wikiInlineToHtml(t, type, site), { as: 'para', type: type, id: item.id, src: text });
+      p.wiki.made = p.text;
+      here().push(p); last = p; prevPara = p;
+    });
+    // Each line keeps the extra fields of the items it came from, so they go back too.
+    walk(root, function (n) {
+      if (!n.wiki) return;
+      var ids = [n.wiki.id].concat((n.wiki.notes || []).map(function (x) { return x.id; }), n.wiki.hrBefore ? [n.wiki.hrBefore.id] : []);
+      ids.forEach(function (id) { if (id && extras[id]) { n.wiki.extras = n.wiki.extras || {}; n.wiki.extras[id] = extras[id]; } });
+    });
+    return { title: page.title || '', outline: root };
+  }
+
+  // A list's shape and words, to tell later whether anyone changed it.
+  function listSig(first, siblings) {
+    var group = siblings.filter(function (n) { return n.wiki && n.wiki.as === 'list' && n.wiki.id === first.wiki.id; });
+    var one = function (n) { return [n.text, (n.children || []).map(one)]; };
+    return JSON.stringify(group.map(one));
+  }
+
+  function toFedWikiPage(nodes, title, opts) {
+    opts = opts || {};
+    var maxHeading = opts.headingLevels || 2;      // ## and ###
+    var story = [], used = {}, extras = {};
+    walk(nodes, function (n) { if (n.wiki && n.wiki.extras) Object.keys(n.wiki.extras).forEach(function (id) { extras[id] = n.wiki.extras[id]; }); });
+    var push = function (type, text, id) {
+      if (!id || used[id]) id = wikiItemId();
+      used[id] = true;
+      var item = { type: type, id: id, text: text };
+      if (extras[id]) Object.keys(extras[id]).forEach(function (k) { if (!(k in item)) item[k] = copy(extras[id][k]); });
+      story.push(item);
+    };
+    var md = function (html) { return htmlToWikiInline(html, 'markdown'); };
+    var notes = function (n) {
+      var c = String(n.comment || '').trim();
+      if (!c) return;
+      if (n.wiki && n.wiki.notes && n.comment === n.wiki.noteMade) { n.wiki.notes.forEach(function (x) { push('markdown', x.src, x.id); }); return; }
+      c.split(/\n\s*\n/).forEach(function (para) { push('markdown', '> ' + para.trim().replace(/\n/g, '\n> ')); });
+    };
+    // Lines under n, with n's notes where they stood among them (offset: lines already written).
+    var under = function (n, kids, level, offset) {
+      var w = n.wiki || {}, at = w.notes && n.comment === w.noteMade ? Math.max(0, (w.notesAt || 0) - (offset || 0)) : 0;
+      emit(kids.slice(0, at), level); notes(n); emit(kids.slice(at), level);
+    };
+    var listText = function (items, depth) {
+      var out = [], k = 0;
+      items.forEach(function (n) {
+        var words = md(n.text), ordered = (n.wiki && n.wiki.ordered) || /^\d+[.)]\s/.test(words);
+        words = words.replace(/^\d+[.)]\s+/, '');
+        out.push(new Array(depth + 1).join('  ') + (ordered ? (++k) + '. ' : '- ') + words);
+        if (n.children && n.children.length) out = out.concat(listText(n.children, depth + 1));
+      });
+      return out;
+    };
+    var emit = function (list, headingLevel) {
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i], w = n.wiki || {};
+        if (w.hrBefore) push('markdown', w.hrBefore.src, w.hrBefore.id);
+        // A list from the wiki: its lines, side by side, as one item.
+        if (w.as === 'list' && w.first) {
+          var j = i;
+          while (j + 1 < list.length && list[j + 1].wiki && list[j + 1].wiki.as === 'list' && list[j + 1].wiki.id === w.id && !list[j + 1].wiki.first) j++;
+          var group = list.slice(i, j + 1);
+          if (listSig(n, group) === w.sig) push('markdown', w.src, w.id);
+          else push('markdown', listText(group, 0).join('\n'), w.id);
+          group.forEach(notes);
+          i = j;
+          continue;
+        }
+        if (w.as === 'list') {                      // a list line on its own (moved, or added)
+          var k2 = i;
+          while (k2 + 1 < list.length && list[k2 + 1].wiki && list[k2 + 1].wiki.as === 'list' && !list[k2 + 1].wiki.first) k2++;
+          push('markdown', listText(list.slice(i, k2 + 1), 0).join('\n'));
+          list.slice(i, k2 + 1).forEach(notes);
+          i = k2;
+          continue;
+        }
+        var kids = n.children || [];
+        if (n.type === 'image' && n.src) {
+          story.push({ type: 'image', id: wikiItemId(), url: n.src, text: n.alt || '' });
+          under(n, kids, headingLevel);
+          continue;
+        }
+        if (w.as === 'kept') {
+          var it = copy(w.item);
+          if (!it.id || used[it.id]) it.id = wikiItemId();
+          used[it.id] = true; story.push(it);
+          under(n, kids, 99);
+          continue;
+        }
+        if (w.as === 'heading') {
+          push('markdown', n.text === w.made ? w.src : new Array(w.level + 1).join('#') + ' ' + md(n.text), w.id);
+          under(n, kids, w.level);
+          continue;
+        }
+        if (w.as === 'lead') {
+          var restNode = kids[0] && kids[0].wiki && kids[0].wiki.as === 'rest' && kids[0].wiki.id === w.id ? kids[0] : null;
+          var same = n.text === w.made && (restNode ? restNode.text === w.restMade : !w.restMade);
+          if (same) push('markdown', w.src, w.id);
+          else {
+            var leadWords = md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1');
+            push('markdown', '**' + leadWords + '**' + (restNode ? ' ' + md(restNode.text) : ''), w.id);
+          }
+          if (restNode) { emit(restNode.children || [], 99); notes(restNode); }
+          under(n, restNode ? kids.slice(1) : kids, 99, restNode ? 1 : 0);
+          continue;
+        }
+        if (w.as === 'para' || w.as === 'quote' || w.as === 'rest') {
+          var type = w.type || 'markdown';
+          if (n.text === w.made) push(type, w.src, w.id);
+          else if (w.as === 'quote') push('markdown', '> ' + md(n.text), w.id);
+          else push(type, htmlToWikiInline(n.text, type), w.id);
+          under(n, kids, 99);
+          continue;
+        }
+        // A line made in the outliner.
+        if (kids.length && headingLevel < 1 + maxHeading) {
+          push('markdown', new Array(headingLevel + 2).join('#') + ' ' + md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1'));
+          under(n, kids, headingLevel + 1);
+          continue;
+        }
+        push('markdown', md(n.text));
+        notes(n);
+        if (kids.length && kids.every(function (c) { return !c.comment && !c.wiki && c.type !== 'image'; })) push('markdown', listText(kids, 0).join('\n'));
+        else emit(kids, headingLevel);
+      }
+    };
+    emit(nodes, 1);
+    var pageTitle = plain(title || 'Outline').trim();
+    return {
+      title: pageTitle,
+      story: story,
+      journal: [{ type: 'create', item: { title: pageTitle, story: copy(story) }, date: Date.now() }]
+    };
+  }
+
   var api = {
     uid: uid, blank: blank, copy: copy, normalize: normalize, walk: walk, find: find, visibleIds: visibleIds, allIds: allIds,
     topmost: topmost, plain: plain, escapeHtml: escapeHtml, clean: clean,
@@ -805,7 +1121,9 @@
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,
     marker: marker, toRoman: toRoman, scoped: scoped,
     fromIndentedText: fromIndentedText, toIndentedText: toIndentedText, fromOPML: fromOPML, toOPML: toOPML,
-    toGraph: toGraph
+    toGraph: toGraph,
+    fromFedWikiPage: fromFedWikiPage, toFedWikiPage: toFedWikiPage, wikiSlug: wikiSlug,
+    wikiInlineToHtml: wikiInlineToHtml, htmlToWikiInline: htmlToWikiInline
   };
   root.MoreCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -724,13 +724,17 @@
           RULE_FIELDS.forEach(function (f) {
             if (rule[f] !== undefined && rule[f] !== '' && rule[f] !== null) {
               // later chain entries are nearer, so they overwrite; within one line the first wins
-              if (!style['_' + f + c]) { style[f] = rule[f]; style['_' + f + c] = true; }
+              if (!style['_' + f + c]) {
+                style[f] = rule[f]; style['_' + f + c] = true;
+                if (f === 'label') style.from = c ? { id: ancestors[c - 1].id, level: level } : null;   // which line set it, and how far under it this is
+              }
             }
           });
         }
       }
       var clean = {}, any = false;
       RULE_FIELDS.forEach(function (f) { if (style[f] !== undefined) { clean[f] = style[f]; any = true; } });
+      if (style.from) clean.labelFrom = style.from;
       if (any) out[n.id] = clean;
     });
     return out;
@@ -739,6 +743,55 @@
   function setRules(nodes, id, rules) { return setFields(nodes, id, { rules: rules }); }
 
   // ── Numbering ────────────────────────────────────────────────────────────
+
+  // Outline styles mixed in one outline. style: the whole outline's; rules: from effectiveRules.
+  // Gives { id: { style, text, depth } } for every line. A style set on a line starts from its own
+  // beginning under that line (I, or 1) unless the line itself has the same style; then it carries on.
+  function lineLabels(nodes, rules, style) {
+    var out = {};
+    var go = function (list, depth, parent) {
+      list.forEach(function (n, i) {
+        var r = rules[n.id] || {}, st = r.label || style || 'default', d = depth;
+        if (r.labelFrom) {
+          var owner = out[r.labelFrom.id];
+          d = r.labelFrom.level - 1 + (owner && owner.style === st ? owner.depth + 1 : 0);
+        }
+        var prefix = st === 'numbered' && parent && parent.style === st && parent.text ? parent.text + '.' : '';
+        out[n.id] = { style: st, depth: d, text: st === 'default' || st === 'none' ? '' : marker(st, d, i, prefix) };
+        go(n.children || [], depth + 1, out[n.id]);
+      });
+    };
+    go(nodes, 0, null);
+    return out;
+  }
+
+  // Put one outline style into a set of rules, for levels from..to (to null: all the way down),
+  // or take it out (label null). Bold, size and the rest of each rule stay.
+  function withLabel(rules, from, to, label) {
+    var same = function (r) { return to == null || ((+r.from || 1) === from && +r.to === to); };
+    var out = (rules || []).map(function (r) {
+      var o = Object.assign({}, r);
+      if (same(o)) delete o.label;
+      return o;
+    }).filter(function (r) { return RULE_FIELDS.some(function (f) { return r[f] !== undefined && r[f] !== ''; }); });
+    if (!label) return out;
+    var mine = { from: from, label: label };
+    if (to != null) mine.to = to;
+    return [mine].concat(out);
+  }
+
+  // The style a set of rules gives to exactly these levels, or null.
+  function labelAt(rules, from, to) {
+    var r = (rules || []).filter(function (x) { return x.label && (+x.from || 1) === from && (to == null ? x.to == null || x.to === '' : +x.to === to); })[0];
+    return r ? r.label : null;
+  }
+
+  // Every line's own outline style taken off; the rest of its rules stay.
+  function clearLineLabels(nodes) {
+    var t = copy(nodes);
+    walk(t, function (n) { if (n.rules && n.rules.some(function (r) { return r.label; })) n.rules = withLabel(n.rules, 1, null, null); });
+    return t;
+  }
 
   function toRoman(n, upper) {
     var vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
@@ -1275,6 +1328,7 @@
     setMarks: setMarks, clearMarks: clearMarks, markedIds: markedIds, gather: gather,
     matches: matches, replace: replace, replaceInHtml: replaceInHtml,
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,
+    lineLabels: lineLabels, withLabel: withLabel, labelAt: labelAt, clearLineLabels: clearLineLabels,
     marker: marker, toRoman: toRoman, scoped: scoped,
     fromIndentedText: fromIndentedText, toIndentedText: toIndentedText, fromOPML: fromOPML, toOPML: toOPML,
     toGraph: toGraph,

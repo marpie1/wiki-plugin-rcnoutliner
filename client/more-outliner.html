@@ -341,6 +341,7 @@
         .keys-panel td { padding: 0.15rem 0.4rem 0.15rem 0; vertical-align: top; border-bottom: 1px solid var(--bg-secondary); }
         .keys-panel td:first-child { white-space: nowrap; font-weight: 600; }
         .side-note { font-size: 0.72rem; color: var(--text-secondary); margin-bottom: 0.5rem; line-height: 1.35; }
+        .style-on { display: block; font-size: 0.75rem; margin-bottom: 0.4rem; } .style-on select { width: 100%; font-family: inherit; font-size: 0.75rem; margin-top: 0.15rem; }
         .rule-head { font-size: 0.75rem; font-weight: 700; margin: 0.6rem 0 0.3rem; color: var(--text-primary); }
         .rule-row { background: var(--node-bg); border: 1px solid var(--border); padding: 0.35rem; margin-bottom: 0.35rem; font-size: 0.68rem; }
         .rule-levels { display: flex; align-items: center; gap: 0.25rem; margin-bottom: 0.25rem; }
@@ -1322,13 +1323,17 @@
           RULE_FIELDS.forEach(function (f) {
             if (rule[f] !== undefined && rule[f] !== '' && rule[f] !== null) {
               // later chain entries are nearer, so they overwrite; within one line the first wins
-              if (!style['_' + f + c]) { style[f] = rule[f]; style['_' + f + c] = true; }
+              if (!style['_' + f + c]) {
+                style[f] = rule[f]; style['_' + f + c] = true;
+                if (f === 'label') style.from = c ? { id: ancestors[c - 1].id, level: level } : null;   // which line set it, and how far under it this is
+              }
             }
           });
         }
       }
       var clean = {}, any = false;
       RULE_FIELDS.forEach(function (f) { if (style[f] !== undefined) { clean[f] = style[f]; any = true; } });
+      if (style.from) clean.labelFrom = style.from;
       if (any) out[n.id] = clean;
     });
     return out;
@@ -1337,6 +1342,55 @@
   function setRules(nodes, id, rules) { return setFields(nodes, id, { rules: rules }); }
 
   // ── Numbering ────────────────────────────────────────────────────────────
+
+  // Outline styles mixed in one outline. style: the whole outline's; rules: from effectiveRules.
+  // Gives { id: { style, text, depth } } for every line. A style set on a line starts from its own
+  // beginning under that line (I, or 1) unless the line itself has the same style; then it carries on.
+  function lineLabels(nodes, rules, style) {
+    var out = {};
+    var go = function (list, depth, parent) {
+      list.forEach(function (n, i) {
+        var r = rules[n.id] || {}, st = r.label || style || 'default', d = depth;
+        if (r.labelFrom) {
+          var owner = out[r.labelFrom.id];
+          d = r.labelFrom.level - 1 + (owner && owner.style === st ? owner.depth + 1 : 0);
+        }
+        var prefix = st === 'numbered' && parent && parent.style === st && parent.text ? parent.text + '.' : '';
+        out[n.id] = { style: st, depth: d, text: st === 'default' || st === 'none' ? '' : marker(st, d, i, prefix) };
+        go(n.children || [], depth + 1, out[n.id]);
+      });
+    };
+    go(nodes, 0, null);
+    return out;
+  }
+
+  // Put one outline style into a set of rules, for levels from..to (to null: all the way down),
+  // or take it out (label null). Bold, size and the rest of each rule stay.
+  function withLabel(rules, from, to, label) {
+    var same = function (r) { return to == null || ((+r.from || 1) === from && +r.to === to); };
+    var out = (rules || []).map(function (r) {
+      var o = Object.assign({}, r);
+      if (same(o)) delete o.label;
+      return o;
+    }).filter(function (r) { return RULE_FIELDS.some(function (f) { return r[f] !== undefined && r[f] !== ''; }); });
+    if (!label) return out;
+    var mine = { from: from, label: label };
+    if (to != null) mine.to = to;
+    return [mine].concat(out);
+  }
+
+  // The style a set of rules gives to exactly these levels, or null.
+  function labelAt(rules, from, to) {
+    var r = (rules || []).filter(function (x) { return x.label && (+x.from || 1) === from && (to == null ? x.to == null || x.to === '' : +x.to === to); })[0];
+    return r ? r.label : null;
+  }
+
+  // Every line's own outline style taken off; the rest of its rules stay.
+  function clearLineLabels(nodes) {
+    var t = copy(nodes);
+    walk(t, function (n) { if (n.rules && n.rules.some(function (r) { return r.label; })) n.rules = withLabel(n.rules, 1, null, null); });
+    return t;
+  }
 
   function toRoman(n, upper) {
     var vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
@@ -1873,6 +1927,7 @@
     setMarks: setMarks, clearMarks: clearMarks, markedIds: markedIds, gather: gather,
     matches: matches, replace: replace, replaceInHtml: replaceInHtml,
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,
+    lineLabels: lineLabels, withLabel: withLabel, labelAt: labelAt, clearLineLabels: clearLineLabels,
     marker: marker, toRoman: toRoman, scoped: scoped,
     fromIndentedText: fromIndentedText, toIndentedText: toIndentedText, fromOPML: fromOPML, toOPML: toOPML,
     toGraph: toGraph,
@@ -2154,7 +2209,7 @@
                 title={title} aria-label={word} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>{s.sign}</button>;
         }
 
-        function OutlineNode({ node, depth, index, siblingCount, numberPrefix, parentStyle, parentLabel, x }) {
+        function OutlineNode({ node, depth, index, siblingCount, parentLabel, x }) {
             const editorRef = useRef(null);
             const nodeRef = useRef(null);
             const isExpanded = x.expanded[node.id] !== false;
@@ -2164,10 +2219,10 @@
             const rule = x.rules[node.id];
             const counts = x.checkCounts[node.id];
             const stCounts = x.statusCounts[node.id];
-            const lineStyle = (rule && rule.label) || x.numberingStyle;
-            const nodeNumber = lineStyle !== 'default' && lineStyle !== 'none' ? C.marker(lineStyle, depth, index, numberPrefix) : '';
+            const own = x.labels[node.id] || { style: 'default', text: '', depth };
+            const lineStyle = own.style, nodeNumber = own.text;
             const lineSize = rule && rule.size && SIZES[rule.size] ? SIZES[rule.size] : undefined;   // a rule's size, for the label and comment too
-            const labelW = nodeNumber ? Math.round(labelWidth(lineStyle, depth) * (lineSize ? parseFloat(lineSize) : 1) * 100) / 100 : 0;   // this line's label column, in rem
+            const labelW = nodeNumber ? Math.round(labelWidth(lineStyle, own.depth) * (lineSize ? parseFloat(lineSize) : 1) * 100) / 100 : 0;   // this line's label column, in rem
             // Indent: where the parent's words start, measured from the parent's own start.
             // With labels, the open/close square hangs to the left of the label, so the words follow the label directly.
             const indent = parentLabel === undefined ? '0px'
@@ -2362,10 +2417,7 @@
                         <div>
                             {node.children.map((child, idx) => {
                                 if (x.hidden && x.hidden.has(child.id)) return null;
-                                const childRule = x.rules[child.id];
-                                const childStyle = (childRule && childRule.label) || x.numberingStyle;
-                                return <OutlineNode key={child.id} node={child} depth={depth + 1} index={idx} siblingCount={node.children.length} parentLabel={labelW}
-                                    numberPrefix={childStyle === 'numbered' && lineStyle === 'numbered' && nodeNumber ? `${nodeNumber}.` : ''} x={x} />;
+                                return <OutlineNode key={child.id} node={child} depth={depth + 1} index={idx} siblingCount={node.children.length} parentLabel={labelW} x={x} />;
                             })}
                         </div>
                     )}
@@ -2862,7 +2914,31 @@
 
             // ── Rules ───────────────────────────────────────────────────
             const rulesMap = useMemo(() => C.effectiveRules(outline, docRules), [outline, docRules]);
+            const labelsMap = useMemo(() => C.lineLabels(visibleOutline, rulesMap, style), [visibleOutline, rulesMap, style]);
             const ruleLine = selected[0] || currentId;
+            // Outline styles can be mixed: one for the whole outline, others for a level or for the lines under a line.
+            const [styleOn, setStyleOn] = useState('all');   // 'all' | 'under' | a level number
+            // The lines the style goes under: those picked, or the one being typed in. A line with nothing under it stands for its parent.
+            const styleLines = [...new Set((selected.length ? selected : currentId ? [currentId] : []).map(id => {
+                const h = C.find(outline, id);
+                return !h ? null : h.node.children && h.node.children.length ? h.node : h.parent;
+            }).filter(Boolean))];
+            const styleNow = styleOn === 'all' ? style
+                : styleOn === 'under' ? (styleLines.length ? C.labelAt(styleLines[0].rules, 1, null) : undefined)
+                : C.labelAt(docRules, +styleOn, +styleOn);
+            const mixedStyles = useMemo(() => {
+                let n = docRules.filter(r => r.label).length;
+                C.walk(outline, x => { if ((x.rules || []).some(r => r.label)) n++; });
+                return n;
+            }, [outline, docRules]);
+            const chooseStyle = (st) => {
+                if (styleOn === 'all') { setStyle(st); if (mixedStyles) say('Levels and lines with a style of their own keep it.'); return; }
+                const label = st === 'default' ? 'none' : st;
+                if (styleOn !== 'under') { setDocRules(C.withLabel(docRules, +styleOn, +styleOn, label)); return; }
+                if (!styleLines.length) { say('Click into a line that has lines under it.'); return; }
+                commit(styleLines.reduce((t, n) => C.setRules(t, n.id, C.withLabel(n.rules, 1, null, label)), outline));
+            };
+            const oneStyle = () => { commit(C.clearLineLabels(outline)); setDocRules(C.withLabel(docRules, 1, null, null)); say('One style everywhere now.'); };
             const ruleLineNode = ruleLine != null ? (C.find(outline, ruleLine) || {}).node : null;
             const setLineRules = (rules) => { if (ruleLineNode) commit(C.setRules(outline, ruleLineNode.id, rules)); };
             const [ruleSaveFor, setRuleSaveFor] = useState(null); // 'doc' | 'line' while naming
@@ -3020,7 +3096,7 @@
             //            guide lines, comments in grey italic under their line;
             //   report:  the top levels as headings, for a document to read.
             const buildHTMLDoc = (forPrint) => {
-                const o = exportOpts, tree = exportTree(), rules = C.effectiveRules(tree, docRules);
+                const o = exportOpts, tree = exportTree(), rules = C.effectiveRules(tree, docRules), labels = C.lineLabels(tree, rules, style);
                 let n = 0; const toc = [];
                 const ruleCss = (r) => {
                     const css = [];
@@ -3035,19 +3111,18 @@
                 const image = (node, depth) => `<figure style="margin:0.6rem 0 0.6rem ${o.look === 'report' ? depth * 1.5 : 0}rem"><img src="${node.src}" alt="${C.escapeHtml(node.alt || '')}" style="max-width:${node.width || 500}px;max-width:100%;border:1px solid #ccc"/>${node.alt ? `<figcaption style="font-size:0.85em;color:#555;margin-top:0.3rem">${C.escapeHtml(node.alt)}</figcaption>` : ''}</figure>`;
                 const comment = (node, style) => node.comment && node.comment.trim() ? `<div class="comment"${style ? ` style="${style}"` : ''}>${C.escapeHtml(node.comment.trim())}</div>` : '';
 
-                const outlineWalk = (nodes, depth, prefix) => nodes.map((node, i) => {
+                const outlineWalk = (nodes, depth) => nodes.map((node) => {
                     if (node.type === 'image') return image(node, depth);
                     const anchor = 'l' + (++n);
                     if (depth < 2) toc.push({ depth, anchor, text: C.plain(node.text) });
                     const r = rules[node.id] || {};
-                    const lineStyle = r.label || style;
-                    const num = lineStyle !== 'default' && lineStyle !== 'none' ? C.marker(lineStyle, depth, i, prefix) : '';
+                    const num = labels[node.id].text;
                     const css = ruleCss(r);
                     if (o.ruleLooks && r.space) css.push(`margin-top:${r.space}px`);
                     const size = o.ruleLooks && r.size && SIZES[r.size] ? `font-size:${SIZES[r.size]}` : '';
                     const label = !o.labels ? '' : `<span class="label${num ? '' : ' dot'}"${size || (o.ruleLooks && r.color) ? ` style="${[size, o.ruleLooks && r.color ? 'color:' + r.color : ''].filter(Boolean).join(';')}"` : ''}>${num || '•'}</span>`;
                     const kids = node.children && node.children.length
-                        ? `<div class="kids">${outlineWalk(node.children, depth + 1, lineStyle === 'numbered' && num ? num + '.' : '')}</div>` : '';
+                        ? `<div class="kids">${outlineWalk(node.children, depth + 1)}</div>` : '';
                     return `<div class="line${depth === 0 ? ' top' : ''}">${label}<div class="body"><div class="words" id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${C.boxSign(node)}${node.text || ''}${statusChip(node)}</div>${comment(node, size)}${kids}</div></div>`;
                 }).join('\n');
 
@@ -3059,15 +3134,14 @@
                     const r = rules[node.id] || {};
                     const css = ruleCss(r);
                     if (o.ruleLooks && r.space) css.push(`margin-top:${r.space}px`);
-                    const lineStyle = r.label || style;
-                    const num = o.labels && lineStyle !== 'default' && lineStyle !== 'none' && lineStyle !== 'numbered' ? C.marker(lineStyle, depth, i, '') : '';
+                    const num = o.labels ? labels[node.id].text : '';
                     let html = `<${tag} id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${num ? `<span class="rlabel">${num}</span>` : ''}${C.boxSign(node)}${node.text || ''}${statusChip(node)}</${tag}>`;
                     html += comment(node);
                     if (node.children && node.children.length) html += reportWalk(node.children, depth + 1);
                     return `<section class="sec${depth === 0 ? ' top' : ''}">${html}</section>`;
                 }).join('\n');
 
-                const body = o.look === 'report' ? reportWalk(tree, 0) : `<div class="outline${o.guides ? ' guides' : ''}${o.labels ? '' : ' nolabels'}">${outlineWalk(tree, 0, '')}</div>`;
+                const body = o.look === 'report' ? reportWalk(tree, 0) : `<div class="outline${o.guides ? ' guides' : ''}${o.labels ? '' : ' nolabels'}">${outlineWalk(tree, 0)}</div>`;
                 const contents = o.contents && toc.length ? `<nav class="contents"><div class="contents-title">Contents</div>${toc.map(t => `<div style="margin-left:${t.depth * 1.5}rem"><a href="#${t.anchor}">${C.escapeHtml(t.text)}</a></div>`).join('')}</nav>` : '';
                 const q = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
                 // Header and footer words, with MORE's "hot stamps": {page} {pages} {date} {time} {title}.
@@ -3451,7 +3525,7 @@ ${body}
             const checkCounts = useMemo(() => C.checkCounts(outline), [outline]);
 
             const x = {
-                expanded: shownExpanded, hidden: filter && filter.hidden, statusCounts: statusTotals.lines, statusWord, selectedSet, numberingStyle: style, rules: rulesMap, cloneGroups: cloneGroupsMap, showComments,
+                expanded: shownExpanded, hidden: filter && filter.hidden, statusCounts: statusTotals.lines, statusWord, selectedSet, labels: labelsMap, rules: rulesMap, cloneGroups: cloneGroupsMap, showComments,
                 searchMatchIds, searchCurrentId, dragOverId: dragOverNodeId, dragOverZone,
                 checkCounts, onCheck: (id) => commit(C.setChecks(outline, [id], C.find(outline, id).node.check === 'done' ? 'open' : 'done')),
                 run, onText, onComment, onFields, onEditorKey, onEditorPaste, onPick,
@@ -3747,6 +3821,12 @@ ${body}
                             </div>
                             <div className="sidebar-section">
                                 <h3>Outline Style</h3>
+                                <label className="style-on">Use it on <select value={styleOn} onChange={e => setStyleOn(e.target.value)}>
+                                    <option value="all">the whole outline</option>
+                                    <option value="under">{styleLines.length > 1 ? `lines under the ${styleLines.length} picked` : styleLines.length ? `lines under “${(C.plain(styleLines[0].text) || '(blank)').slice(0, 22)}”` : 'lines under one line'}</option>
+                                    {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>level {n} only</option>)}
+                                </select></label>
+                                {styleOn === 'under' && !styleLines.length && <p className="side-note">Click into a line that has lines under it.</p>}
                                 {[
                                     { key: 'default',  label: 'None',    preview: '—' },
                                     { key: 'legal',    label: 'Legal',   preview: '1  1.1  1.1.1' },
@@ -3754,13 +3834,17 @@ ${body}
                                     { key: 'numeric',  label: 'Numeric', preview: '1.  2.  3.' },
                                     { key: 'bullets',  label: 'Bullets', preview: '•  ◦  ▪  ▫  –' },
                                     { key: 'leaders',  label: 'Leaders', preview: '→  ◆  ✦  ✧  ✔' },
-                                ].map(({ key, label, preview }) => (
-                                    <div key={key} className={`style-option ${(key === 'legal' ? style === 'numbered' : style === key) ? 'active' : ''}`}
-                                        onClick={() => setStyle(key === 'legal' ? 'numbered' : key)} title={preview}>
-                                        {(key === 'legal' ? style === 'numbered' : style === key) ? `✓ ${label}` : label}
+                                ].map(({ key, label, preview }) => {
+                                    const st = key === 'legal' ? 'numbered' : key;
+                                    const on = styleNow === (st === 'default' && styleOn !== 'all' ? 'none' : st);
+                                    return (
+                                    <div key={key} className={`style-option ${on ? 'active' : ''}`} onClick={() => chooseStyle(st)} title={preview}>
+                                        {on ? `✓ ${label}` : label}
                                         <span style={{fontSize:'0.65rem', marginLeft:'0.4rem', opacity:0.6}}>{preview}</span>
-                                    </div>
-                                ))}
+                                    </div>);
+                                })}
+                                {styleOn !== 'all' && <div className={`style-option ${styleNow === null ? 'active' : ''}`} onClick={() => chooseStyle(null)}>{styleNow === null ? '✓ ' : ''}Same as the rest</div>}
+                                {mixedStyles > 0 && <button className="btn btn-small" onClick={oneStyle} title="Take off the styles set on single levels and under single lines">One style everywhere</button>}
                             </div>
                             <div className="sidebar-section">
                                 <h3>Rules</h3>
@@ -3836,7 +3920,7 @@ ${body}
                                         readOnly={!!hoistedNode} rows="1" placeholder="Document Title" />
                                 </div>
                                 {filter && <div className="filter-bar">Showing only “{statusWord(filter.status)}” lines and the lines above them. The others are hidden, not deleted.<button className="dehoist" onClick={() => setFilter(null)}>Show all lines</button></div>}
-                                {visibleOutline.map((node, idx) => filter && filter.hidden.has(node.id) ? null : <OutlineNode key={node.id} node={node} depth={0} index={idx} siblingCount={visibleOutline.length} numberPrefix="" x={x} />)}
+                                {visibleOutline.map((node, idx) => filter && filter.hidden.has(node.id) ? null : <OutlineNode key={node.id} node={node} depth={0} index={idx} siblingCount={visibleOutline.length} x={x} />)}
                                 <div className={`drop-zone-end ${dropZoneActive ? 'drag-over' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropZoneActive(true); }} onDragLeave={() => setDropZoneActive(false)} onDrop={handleDropZoneDrop}>
                                     {dropZoneActive ? '↓ Drop here to move to bottom ↓' : 'Drop zone - drag items here to move to end'}
                                 </div>

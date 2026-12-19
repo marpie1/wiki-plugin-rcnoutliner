@@ -141,7 +141,7 @@
           return o;
         });
       };
-      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules);
+      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); t.check = s.check; t.status = s.status;
       if (s.type) { t.type = s.type; t.src = s.src; t.alt = s.alt; t.width = s.width; }
       t.children = rebuild(s.children || []);
       return false;
@@ -196,6 +196,7 @@
     if (n.children && n.children.length && isOpen(expanded, n) && n.type !== 'image') {
       n.children.unshift(nl); touched = [n.id];
     } else {
+      if (n.check) nl.check = 'open';        // the next line of a checklist has a box too
       hit.siblings.splice(hit.index + 1, 0, nl); touched = [hit.parent ? hit.parent.id : null];
     }
     return { tree: finish(nodes, t, touched), id: nl.id };
@@ -204,6 +205,7 @@
   function newLineBefore(nodes, id, text) {
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
+    if (hit.node.check) nl.check = 'open';
     hit.siblings.splice(hit.index, 0, nl);
     return { tree: finish(nodes, t, [hit.parent ? hit.parent.id : null]), id: nl.id };
   }
@@ -216,6 +218,8 @@
   function addChild(nodes, id, text) {
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
+    var lastKid = hit.node.children[hit.node.children.length - 1];
+    if (lastKid && lastKid.check) nl.check = 'open';
     hit.node.children.push(nl);
     return { tree: finish(nodes, t, [id]), id: nl.id };
   }
@@ -476,6 +480,139 @@
     return e;
   }
 
+  // ── Check boxes ──────────────────────────────────────────────────────────
+  //
+  // node.check is 'open' (an empty box), 'done' (a checked one) or not there (no box).
+  // Separate from marks: Gather and Find's Mark All never touch it. Clones share it.
+
+  function canCheck(n) { return n.type !== 'image' && !(n.wiki && n.wiki.as === 'kept'); }
+
+  // state: 'open', 'done' or null (takes the box away)
+  function setChecks(nodes, ids, state) {
+    var t = copy(nodes), want = {}, touched = [];
+    ids.forEach(function (id) { want[id] = true; });
+    walk(t, function (n) {
+      if (!want[n.id] || !canCheck(n)) return;
+      if (state) n.check = state; else delete n.check;
+      touched.push(n.id);
+    });
+    return touched.length ? syncTouched(t, touched) : nodes;
+  }
+
+  // The lines under the given ones that have nothing under them: the ones a checklist is made of.
+  function endLines(nodes, ids) {
+    var out = [];
+    topmost(nodes, ids).forEach(function (id) {
+      walk(find(nodes, id).node.children || [], function (n) { if (!(n.children && n.children.length) && canCheck(n)) out.push(n.id); });
+    });
+    return out;
+  }
+
+  // For every line with boxes somewhere under it: { done, total }, not counting its own box.
+  function checkCounts(nodes) {
+    var out = {};
+    var count = function (list) {
+      var sum = { done: 0, total: 0 };
+      list.forEach(function (n) {
+        var under = count(n.children || []);
+        if (under.total) out[n.id] = under;
+        sum.done += under.done + (n.check === 'done' ? 1 : 0);
+        sum.total += under.total + (n.check ? 1 : 0);
+      });
+      return sum;
+    };
+    count(nodes);
+    return out;
+  }
+
+  function boxSign(n) { return n.check === 'done' ? '☑ ' : n.check ? '☐ ' : ''; }   // in drawings, headings and print
+  function boxText(n) { return n.check === 'done' ? '[x] ' : n.check ? '[ ] ' : ''; }   // in text and Markdown lists
+
+  // ── Status ───────────────────────────────────────────────────────────────
+  //
+  // node.status is one of these, or not there. Each outline can have its own words for
+  // them (statusWords); the ids and colours stay. The sign inside the dot says the same
+  // as the colour, for anyone who cannot tell the colours apart. Clones share it.
+  var STATUSES = [
+    { id: 'stop',    word: 'Stop',    color: '#b91c1c', ink: '#ffffff', text: '#b91c1c', sign: '✕', dot: '🔴' },
+    { id: 'caution', word: 'Caution', color: '#facc15', ink: '#000000', text: '#854d0e', sign: '!', dot: '🟡' },
+    { id: 'go',      word: 'Go',      color: '#15803d', ink: '#ffffff', text: '#15803d', sign: '▶', dot: '🟢' },
+    { id: 'unsure',  word: 'Unsure',  color: '#1d4ed8', ink: '#ffffff', text: '#1d4ed8', sign: '?', dot: '🔵' }
+  ];
+  function statusOf(id) { return STATUSES.filter(function (s) { return s.id === id; })[0] || null; }
+  function statusWord(id, words) { var s = statusOf(id); return s ? String((words && words[id]) || '').trim() || s.word : ''; }
+
+  // status: an id from the list, or null (takes it away)
+  function setStatus(nodes, ids, status) {
+    var t = copy(nodes), want = {}, touched = [];
+    ids.forEach(function (id) { want[id] = true; });
+    walk(t, function (n) {
+      if (!want[n.id] || !canCheck(n)) return;
+      if (statusOf(status)) n.status = status; else delete n.status;
+      touched.push(n.id);
+    });
+    return touched.length ? syncTouched(t, touched) : nodes;
+  }
+
+  // The next one round: red, yellow, green, blue, none.
+  function nextStatus(status) {
+    var i = STATUSES.map(function (s) { return s.id; }).indexOf(status);
+    return i + 1 < STATUSES.length ? STATUSES[i + 1].id : null;
+  }
+
+  // For every line with statuses somewhere under it: { stop: 2, go: 5 }, not counting its own. all: the whole outline.
+  function statusCounts(nodes) {
+    var out = { lines: {}, all: {} };
+    var add = function (to, from) { Object.keys(from).forEach(function (k) { to[k] = (to[k] || 0) + from[k]; }); };
+    var count = function (list) {
+      var sum = {};
+      list.forEach(function (n) {
+        var under = count(n.children || []);
+        if (Object.keys(under).length) out.lines[n.id] = under;
+        add(sum, under);
+        if (statusOf(n.status)) sum[n.status] = (sum[n.status] || 0) + 1;
+      });
+      return sum;
+    };
+    out.all = count(nodes);
+    return out;
+  }
+
+  // The ids to leave out when only one status is shown: not that status, and nothing of that status under them.
+  function hiddenByStatus(nodes, status) {
+    var out = [];
+    var look = function (n) {
+      var keep = n.status === status;
+      (n.children || []).forEach(function (c) { if (look(c)) keep = true; });
+      if (!keep) out.push(n.id);
+      return keep;
+    };
+    nodes.forEach(look);
+    return out;
+  }
+
+  // "Status key: 🔴 Stop · 🟢 Go" for the statuses used, so the colours are not left to speak alone.
+  function statusKey(nodes, words) {
+    var used = statusCounts(nodes).all, has = false;
+    walk(nodes, function (n) { if (/^Status key:/.test(plain(n.text))) has = true; });
+    var list = STATUSES.filter(function (s) { return used[s.id]; });
+    return list.length && !has ? 'Status key: ' + list.map(function (s) { return s.dot + ' ' + statusWord(s.id, words); }).join(' · ') : '';
+  }
+
+  // The signs a line starts with, in headings and drawings (lineSign) and in text and lists (lineText).
+  function statusSign(n) { var s = statusOf(n.status); return s ? s.dot + ' ' : ''; }
+  function signed(n) { return !!(n.check || statusOf(n.status)); }
+  function lineSign(n) { return boxSign(n) + statusSign(n); }
+  function lineText(n) { return boxText(n) + statusSign(n); }
+  // "🔴 words" -> { status: 'stop', words: 'words' }
+  function readStatus(words) {
+    for (var i = 0; i < STATUSES.length; i++) {
+      var d = STATUSES[i].dot;
+      if (words.indexOf(d + ' ') === 0) return { status: STATUSES[i].id, words: words.slice(d.length).replace(/^\s+/, '') };
+    }
+    return { status: null, words: words };
+  }
+
   // ── Mark and Gather ──────────────────────────────────────────────────────
 
   function setMarks(nodes, ids, on) {
@@ -665,7 +802,12 @@
     lines.forEach(function (l, i) {
       var level = Math.round(widths[i] / unit);
       var words = l.trim().replace(/^([-*•+]|\d+[.)])\s+/, '');
-      var n = blank(escapeHtml(words));
+      var box = words.match(/^\[([ xX])\]\s+/);
+      if (box) words = words.slice(box[0].length);
+      var st = readStatus(words);
+      var n = blank(escapeHtml(st.words));
+      if (st.status) n.status = st.status;
+      if (box) n.check = box[1] === ' ' ? 'open' : 'done';
       while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
       stack[stack.length - 1].children.push(n);
       stack.push({ level: level, children: n.children });
@@ -677,7 +819,7 @@
     depth = depth || 0;
     var out = '';
     nodes.forEach(function (n) {
-      out += '\t'.repeat(depth) + (n.type === 'image' ? '[picture: ' + (n.alt || '') + ']' : plain(n.text)) + '\n';
+      out += '\t'.repeat(depth) + lineText(n) + (n.type === 'image' ? '[picture: ' + (n.alt || '') + ']' : plain(n.text)) + '\n';
       out += toIndentedText(n.children || [], depth + 1);
     });
     return out;
@@ -699,6 +841,9 @@
         if (c.nodeType !== 1 || c.nodeName.toLowerCase() !== 'outline') continue;
         var n = blank(escapeHtml(c.getAttribute('text') || c.getAttribute('title') || ''));
         n.comment = c.getAttribute('_note') || '';
+        var st = c.getAttribute('_status');   // OmniOutliner's name for it
+        if (st === 'checked' || st === 'unchecked') n.check = st === 'checked' ? 'done' : 'open';
+        if (statusOf(c.getAttribute('_rcnStatus'))) n.status = c.getAttribute('_rcnStatus');
         var cl = c.getAttribute('_cloneId');
         if (cl) { n.cloneId = cl; groups[cl] = (groups[cl] || 0) + 1; }
         n.children = read(c);
@@ -731,6 +876,8 @@
         var text = n.type === 'image' ? '[picture: ' + (n.alt || '') + ']' : plain(String(n.text || '').replace(/<br\s*\/?>/gi, '\n'));
         var x = pad + '<outline text="' + escapeXml(text) + '"';
         if (n.comment && n.comment.trim()) x += ' _note="' + escapeXml(n.comment) + '"';
+        if (n.check) x += ' _status="' + (n.check === 'done' ? 'checked' : 'unchecked') + '"';
+        if (statusOf(n.status)) x += ' _rcnStatus="' + n.status + '"';
         if (n.cloneId != null) x += ' _cloneId="' + escapeXml(n.cloneId) + '"';
         if (n.children && n.children.length) return x + '>\n' + build(n.children, depth + 1) + pad + '</outline>\n';
         return x + '/>\n';
@@ -752,6 +899,7 @@
     var label = function (n) {
       var s = n.type === 'image' ? '[picture] ' + (n.alt || '') : plain(n.text).trim();
       if (!s) s = '(blank)';
+      s = lineSign(n) + s;
       return s.length > 90 ? s.slice(0, 88) + '…' : s;
     };
     var place = function (n, depth, parentId) {
@@ -940,7 +1088,10 @@
           var m = l.match(LIST_LINE), depth = m[1].replace(/\t/g, '    ').length;
           var ordered = /\d/.test(m[2]);
           while (levels.length > 1 && levels[levels.length - 1].depth >= depth) levels.pop();
-          var n = blank((ordered ? escapeHtml(m[2]) + ' ' : '') + wikiInlineToHtml(m[3], type, site));
+          var box = m[3].match(/^\[([ xX])\]\s+/), stat = readStatus(box ? m[3].slice(box[0].length) : m[3]), point = stat.words;
+          var n = blank((ordered ? escapeHtml(m[2]) + ' ' : '') + wikiInlineToHtml(point, type, site));
+          if (box) n.check = box[1] === ' ' ? 'open' : 'done';
+          if (stat.status) n.status = stat.status;
           n.wiki = { as: 'list', id: item.id, ordered: ordered, made: n.text };
           levels[levels.length - 1].children.push(n);
           levels.push({ depth: depth, children: n.children });
@@ -986,7 +1137,7 @@
   // A list's shape and words, to tell later whether anyone changed it.
   function listSig(first, siblings) {
     var group = siblings.filter(function (n) { return n.wiki && n.wiki.as === 'list' && n.wiki.id === first.wiki.id; });
-    var one = function (n) { return [n.text, (n.children || []).map(one)]; };
+    var one = function (n) { var s = [n.text, (n.children || []).map(one)]; if (n.check) s.push(n.check); if (n.status) s.push(n.status); return s; };
     return JSON.stringify(group.map(one));
   }
 
@@ -1019,7 +1170,7 @@
       items.forEach(function (n) {
         var words = md(n.text), ordered = (n.wiki && n.wiki.ordered) || /^\d+[.)]\s/.test(words);
         words = words.replace(/^\d+[.)]\s+/, '');
-        out.push(new Array(depth + 1).join('  ') + (ordered ? (++k) + '. ' : '- ') + words);
+        out.push(new Array(depth + 1).join('  ') + (ordered ? (++k) + '. ' : '- ') + lineText(n) + words);
         if (n.children && n.children.length) out = out.concat(listText(n.children, depth + 1));
       });
       return out;
@@ -1061,17 +1212,17 @@
           continue;
         }
         if (w.as === 'heading') {
-          push('markdown', n.text === w.made ? w.src : new Array(w.level + 1).join('#') + ' ' + md(n.text), w.id);
+          push('markdown', n.text === w.made && !signed(n) ? w.src : new Array(w.level + 1).join('#') + ' ' + lineSign(n) + md(n.text), w.id);
           under(n, kids, w.level);
           continue;
         }
         if (w.as === 'lead') {
           var restNode = kids[0] && kids[0].wiki && kids[0].wiki.as === 'rest' && kids[0].wiki.id === w.id ? kids[0] : null;
-          var same = n.text === w.made && (restNode ? restNode.text === w.restMade : !w.restMade);
+          var same = n.text === w.made && !signed(n) && !(restNode && signed(restNode)) && (restNode ? restNode.text === w.restMade : !w.restMade);
           if (same) push('markdown', w.src, w.id);
           else {
             var leadWords = md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1');
-            push('markdown', '**' + leadWords + '**' + (restNode ? ' ' + md(restNode.text) : ''), w.id);
+            push('markdown', '**' + lineSign(n) + leadWords + '**' + (restNode ? ' ' + lineSign(restNode) + md(restNode.text) : ''), w.id);
           }
           if (restNode) { emit(restNode.children || [], 99); notes(restNode); }
           under(n, restNode ? kids.slice(1) : kids, 99, restNode ? 1 : 0);
@@ -1079,25 +1230,27 @@
         }
         if (w.as === 'para' || w.as === 'quote' || w.as === 'rest') {
           var type = w.type || 'markdown';
-          if (n.text === w.made) push(type, w.src, w.id);
-          else if (w.as === 'quote') push('markdown', '> ' + md(n.text), w.id);
-          else push(type, htmlToWikiInline(n.text, type), w.id);
+          if (n.text === w.made && !signed(n)) push(type, w.src, w.id);
+          else if (w.as === 'quote') push('markdown', '> ' + lineSign(n) + md(n.text), w.id);
+          else push(type, lineSign(n) + htmlToWikiInline(n.text, type), w.id);
           under(n, kids, 99);
           continue;
         }
         // A line made in the outliner.
         if (kids.length && headingLevel < 1 + maxHeading) {
-          push('markdown', new Array(headingLevel + 2).join('#') + ' ' + md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1'));
+          push('markdown', new Array(headingLevel + 2).join('#') + ' ' + lineSign(n) + md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1'));
           under(n, kids, headingLevel + 1);
           continue;
         }
-        push('markdown', md(n.text));
+        push('markdown', n.check ? '- ' + lineText(n) + md(n.text) : lineSign(n) + md(n.text));
         notes(n);
         if (kids.length && kids.every(function (c) { return !c.comment && !c.wiki && c.type !== 'image'; })) push('markdown', listText(kids, 0).join('\n'));
         else emit(kids, headingLevel);
       }
     };
     emit(nodes, 1);
+    var key = statusKey(nodes, opts.statusWords);
+    if (key) push('markdown', key);
     var pageTitle = plain(title || 'Outline').trim();
     return {
       title: pageTitle,
@@ -1116,6 +1269,9 @@
     remove: remove, indent: indent, outdent: outdent, move: move, promote: promote,
     moveTo: moveTo, moveToEnd: moveToEnd, insertAt: insertAt, freshCopy: freshCopy, copyTo: copyTo, cloneLines: cloneLines,
     expandToLevel: expandToLevel, reveal: reveal,
+    setChecks: setChecks, endLines: endLines, checkCounts: checkCounts, canCheck: canCheck, boxSign: boxSign, boxText: boxText,
+    STATUSES: STATUSES, statusOf: statusOf, statusWord: statusWord, setStatus: setStatus, nextStatus: nextStatus, statusCounts: statusCounts,
+    hiddenByStatus: hiddenByStatus, statusKey: statusKey, statusSign: statusSign, lineSign: lineSign, lineText: lineText,
     setMarks: setMarks, clearMarks: clearMarks, markedIds: markedIds, gather: gather,
     matches: matches, replace: replace, replaceInHtml: replaceInHtml,
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,

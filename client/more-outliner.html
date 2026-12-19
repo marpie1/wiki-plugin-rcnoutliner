@@ -280,6 +280,24 @@
         .node-comment-view a { color: var(--accent); text-decoration: underline; font-style: normal; }
         .node-comment-view a:hover { color: var(--accent-light); }
 
+        /* ── Check boxes (Dec 2026) ── */
+        .check-box { flex-shrink: 0; width: 1.05em; height: 1.05em; margin: calc(2px + var(--tpt) + (var(--tlh) * 1em - 1.05em) / 2) 0.35em 0 0; font-size: var(--tfs); accent-color: #15803d; cursor: pointer; }
+        .outline-node.checked > .node-line .node-text { color: var(--text-secondary) !important; }
+        .check-count { flex-shrink: 0; white-space: nowrap; align-self: flex-start; font-size: 0.72rem; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.05rem 0.45rem; margin: 0.15rem 0 0 0.4rem; }
+        .check-count.all { color: #15803d; border-color: #15803d; font-weight: 600; }
+
+        /* ── Status dots (Dec 2026) ── */
+        .status-dot { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 1.25em; height: 1.25em; border: 1px solid rgba(0,0,0,0.35); border-radius: 50%; padding: 0; font: 700 0.7rem/1 system-ui, sans-serif; cursor: pointer; }
+        .status-dot.in-line { width: 1.5em; height: 1.5em; font-size: calc(var(--tfs) * 0.8); margin: calc(2px + var(--tpt) + (var(--tlh) * var(--tfs) - var(--tfs) * 1.2) / 2) 0.35em 0 0; }
+        .status-counts { flex-shrink: 0; display: inline-flex; gap: 0.2rem; align-self: flex-start; margin: 0.15rem 0 0 0.4rem; }
+        .status-count { font-size: 0.72rem; white-space: nowrap; border: 1px solid currentColor; border-radius: 0.6rem; padding: 0.05rem 0.4rem; font-weight: 600; }
+        .status-row { display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.3rem; }
+        .status-row .status-dot { width: 1.5rem; height: 1.5rem; font-size: 0.8rem; }
+        .status-row input { flex: 1; min-width: 0; font-family: inherit; font-size: 0.75rem; padding: 0.2rem 0.3rem; border: 1px solid var(--border); background: var(--node-bg); }
+        .status-row .on { background: var(--accent); color: white; }
+        .filter-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; margin-bottom: 1rem; border: 2px solid var(--accent); font-size: 0.85rem; flex-wrap: wrap; }
+        @media print { .filter-bar button { display: none; } }
+
         /* ── MORE 3.0 additions (Dec 2026) ── */
         .gutter { display: flex; align-items: flex-start; gap: var(--gutgap); flex-shrink: 0; cursor: pointer; position: relative; }
         /* The drag handle and the mark tick hang in the margin, so they take no room from the indent. */
@@ -351,6 +369,224 @@
         .speaker-notes-head { font-weight: 700; text-transform: uppercase; font-size: 0.75rem; margin-bottom: 0.3rem; }
         @media print { .panel, .notice, .comment-full, .gutter .mark-sign:empty { display: none !important; } }
     </style>
+<!-- BEGIN rcn-format.js — pasted from tools/rcn-format.js by tools/paste-format.js. Edit tools/rcn-format.js, never this block. -->
+<script>
+/*
+ * rcn-format.js — every RCN tool file says which tool made it.
+ *
+ * Pasted into each tool by tools/paste-format.js. Edit this file, never a
+ * pasted block.
+ *
+ * Two clues, the way FedWiki does it:
+ *   inside the file   "rcn": { "tool": "graph", "format": 1 }   — the truth;
+ *                     like a FedWiki item's "type", it travels with the data.
+ *   in the file name  whatcom-coops.graph.json                  — the hint, for
+ *                     Finder Smart Folders and asset listings that only see names.
+ *
+ * Reading a file, the tag wins (or a tag a tool wrote before this block
+ * existed: A3's kind, Terrain's and SPC's format, Rasch's tool), then the shape of the
+ * data, then the name. Names get changed by hand and by browsers; the data
+ * doesn't lie. With no data (a folder listing), the name is all there is.
+ *
+ *   RCNFormat.detect(raw, fileName)  -> { tool, label, how } or null
+ *   RCNFormat.stamp(obj, tool)       -> obj with its "rcn" block first
+ *   RCNFormat.fileName(base, tool)   -> "base.tool.json"
+ *   RCNFormat.remember(raw)          -> keep fields of a loaded "rcn" block
+ *                                       this tool doesn't know, to write back
+ *   RCNFormat.newer(raw, tool)       -> true when the file's layout is newer
+ *                                       than this tool knows
+ *   RCNFormat.wrongTool(hit)         -> the sentence to show for another
+ *                                       tool's file
+ *   RCNFormat.PAGES[tool]            -> the page that opens that tool's file
+ *   RCNFormat.onOpen(fn(text, name)) -> how this tool loads a file handed
+ *                                       over by RCN Opener (?open=)
+ *   RCNFormat.intoOpenBox(text, name, selector) -> put the file into an Open
+ *                                       box as if picked there
+ *
+ * Marc Pierson with Claude Opus 5.5, November 2026. MIT licence.
+ */
+(function () {
+  'use strict';
+
+  // tool id -> what a person calls it, the layout version this code writes,
+  // and how to recognise an untagged file by its shape.
+  var TOOLS = {
+    graph:    { label: 'Graph Tool',          format: 1, shape: function (r) { return Array.isArray(r.nodes) && r.edges !== undefined && r.relationships === undefined; } },
+    timeline: { label: 'Timeline',            format: 1, shape: function (r) { return Array.isArray(r.intervals); } },
+    issue:    { label: 'Issue Polygon Map',   a: 'an', format: 1, shape: function (r) {
+                  return (r.issue !== undefined && Array.isArray(r.parcels)) ||
+                    (r.type === 'FeatureCollection' && Array.isArray(r.features) && r.features.some(function (f) {
+                      var t = f && f.properties && f.properties.type; return t === 'IssuePolygon' || t === 'Parcel'; })); } },
+    map:      { label: 'RCN Map',             a: 'an', format: 1, shape: function (r) { return r.type === 'RCNMapUserData' || (Array.isArray(r.ndcs) && Array.isArray(r.locations)); } },
+    table:    { label: 'Table',               format: 1, shape: function (r) { return typeof r.database === 'string' && !!(r.files && r.files.tables); } },
+    terrain:  { label: 'Terrain',             format: 1, oldTag: function (r) { return r.format === 'rcn-terrain'; } },
+    vester:   { label: 'Vester',              format: 1, shape: function (r) { return Array.isArray(r.variables) && r.criteria !== undefined; } },
+    spc:      { label: 'SPC',                 a: 'an', format: 1, oldTag: function (r) { return typeof r.format === 'string' && /^rcn-spc\b/.test(r.format); } },
+    rasch:    { label: 'Rasch',               format: 1, oldTag: function (r) { return r.tool === 'rcn-rasch'; } },
+    // A ballot and a person's answers carry options and criteria too, so they
+    // sit before wsm: an untagged file is tested in this order.
+    wsmballot:  { label: 'WSM ballot',  format: 1, shape: function (r) { return !!r.ballot && Array.isArray(r.criteria); } },
+    wsmanswers: { label: 'WSM answers', format: 1, shape: function (r) { return r.respondent !== undefined && !!r.answers; } },
+    wsmacross:  { label: 'WSM across-groups session', format: 1, shape: function (r) { return Array.isArray(r.groups) && r.across !== undefined; } },
+    wsm:      { label: 'Weighted Selection Matrix', format: 1, shape: function (r) { return Array.isArray(r.options) && Array.isArray(r.criteria); } },
+    // One rated organization ({ name, r: [11 ratings] }) or a file of them ({ profiles: [...] }).
+    ert:      { label: 'ERT Profile Pie',     a: 'an', format: 1, shape: function (r) {
+                  return (Array.isArray(r.r) && r.r.length === 11) ||
+                    (Array.isArray(r.profiles) && r.profiles.length > 0 && r.profiles.every(function (p) { return p && Array.isArray(p.r); })); } },
+    // e-VSM: four kinds of file. A person's answers and a session both carry
+    // the survey setup inside them, so they are tested before the setup.
+    evsmsession: { label: 'e-VSM Aggregator session', a: 'an', format: 1, oldTag: function (r) { return r._type === 'evsm-aggregate-session'; } },
+    evsmanswers: { label: 'e-VSM answers',  a: 'an', format: 1, shape: function (r) { return !!r.assessments && !!(r.config || r.respondent); } },
+    evsm:     { label: 'e-VSM survey setup',  a: 'an', format: 1, shape: function (r) { return !!r.nodeLabels && !r.assessments && !r.responses; } },
+    evsmitems: { label: 'e-VSM items list',   a: 'an', format: 1, shape: function (r) {
+                  return Array.isArray(r.items) && r.items.length > 0 && r.items.every(function (i) { return i && i.id && i.text && i.scale; }); } },
+    outline:  { label: 'Outliner',            a: 'an', format: 1, shape: function (r) { return Array.isArray(r.outline) && r.outline.every(function (n) { return n && typeof n.text === 'string'; }); } },
+    a3:       { label: 'A3',                  a: 'an', format: 1, oldTag: function (r) { return r.kind === 'rcn.a3'; } },
+    set:      { label: 'tool switcher set',   format: 1, shape: function (r) { return !r.nodes && typeof r.name === 'string' && (r.graph || r.timeline || r.table || r.map) !== undefined; } }
+  };
+  // Old endings that still mean a tool. Every .rcn.json before Nov 2026 is a
+  // Graph Tool file.
+  var OLD_ENDINGS = { rcn: 'graph' };
+
+  var kept = {}; // fields of the last loaded rcn block, written back on save
+
+  function hit(tool, how) { return { tool: tool, label: TOOLS[tool].label, how: how }; }
+
+  // "foo.graph.json", "foo.graph (1).json", "foo.graph-2.json" -> "graph";
+  // old "foo.a3.rcn.json" -> "a3"; GeoJSON keeps its own ending:
+  // "foo.issue.geojson" -> "issue".
+  function fromName(name) {
+    var m = /\.([a-z0-9]+)(?:\.rcn)?(?:[ _-]?\(?\d+\)?)?\.(?:geo)?json$/i.exec(name || '');
+    if (!m) return null;
+    var t = m[1].toLowerCase();
+    t = OLD_ENDINGS[t] || t;
+    return TOOLS[t] ? t : null;
+  }
+
+  function detect(raw, name) {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      if (raw.rcn && TOOLS[raw.rcn.tool]) return hit(raw.rcn.tool, 'tag');
+      // Tags some tools wrote before this block existed.
+      for (var o in TOOLS) if (TOOLS[o].oldTag && TOOLS[o].oldTag(raw)) return hit(o, 'tag');
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (var t in TOOLS) if (TOOLS[t].shape && TOOLS[t].shape(raw)) return hit(t, 'shape');
+    }
+    var n = fromName(name);
+    return n ? hit(n, 'name') : null;
+  }
+
+  function remember(raw) {
+    kept = (raw && raw.rcn && typeof raw.rcn === 'object') ? Object.assign({}, raw.rcn) : {};
+  }
+
+  // The block goes first so it is the first thing anyone opening the file sees.
+  function stamp(obj, tool) {
+    // Kept fields go back only into a file for the same tool — a Timeline the
+    // Graph Tool writes must not inherit the graph's notes. A block already on
+    // the object (a file re-saved as it was read) is kept the same way.
+    var own = obj && obj.rcn && obj.rcn.tool === tool ? obj.rcn : {};
+    var block = Object.assign({}, kept.tool === tool ? kept : {}, own, { tool: tool, format: TOOLS[tool].format });
+    var out = { rcn: block };
+    for (var k in obj) if (k !== 'rcn') out[k] = obj[k];
+    return out;
+  }
+
+  function fileName(base, tool) { return base + '.' + tool + '.json'; }
+
+  // "This is an Issue Polygon Map file — open it in the Issue Polygon Map."
+  var OPEN_IN = { graph: 'open it in the Graph Tool', timeline: 'open it in the Timeline',
+    issue: 'open it in the Issue Polygon Map', map: 'open it in the RCN Map', table: 'open it in the Table',
+    terrain: 'open it in Terrain', vester: 'open it in Vester', spc: 'open it in the SPC tool',
+    rasch: 'open it in the Rasch tool', a3: 'open it in the A3 tool', ert: 'open it in the ERT Profile Pie',
+    wsm: 'open it in the Weighted Selection Matrix', wsmballot: 'open it in the WSM ballot page', wsmanswers: 'open it in the WSM group page', wsmacross: 'open it in the WSM across-groups page',
+    evsm: 'open it in the e-VSM survey (Setup → Import Config)', evsmanswers: 'open it in the e-VSM Aggregator or the e-VSM Report',
+    evsmsession: 'open it in the e-VSM Aggregator', evsmitems: 'open it in the e-VSM survey (Setup → Extra Items)',
+    outline: 'open it in the Outliner',
+    set: 'tools open it from a ?set= link, not from here' };
+  function wrongTool(h) {
+    var t = TOOLS[h.tool];
+    return 'This is ' + (t.a || 'a') + ' ' + t.label + ' file — ' + (OPEN_IN[h.tool] || 'open it in the ' + t.label) + '.';
+  }
+
+  function newer(raw, tool) {
+    return !!(raw && raw.rcn && raw.rcn.tool === tool && +raw.rcn.format > TOOLS[tool].format);
+  }
+
+  // Which page opens which tool's file, from the top of the rcn folder.
+  // RCN Opener (tools/rcn-opener/) reads this list, so a double-clicked file
+  // goes to the newest copy of its tool. A tool with no page here (Table,
+  // Vester) can't be opened by a double-click yet.
+  var PAGES = {
+    graph: 'tools/graph-tool-v22.html', timeline: 'tools/rcn-timeline.html', map: 'maps/rcn_map.html',
+    issue: 'tools/issue-polygon-map.html', terrain: 'tools/rcn-terrain.html', spc: 'tools/rcn-spc.html',
+    rasch: 'tools/rcn-rasch.html', a3: 'tools/a3.html', ert: 'tools/ert-pie.html', set: 'tools/rcn-set-maker.html',
+    wsm: 'tools/rcn-wsm.html', wsmballot: 'tools/rcn-wsm-ballot.html', wsmanswers: 'tools/rcn-wsm-group.html', wsmacross: 'tools/rcn-wsm-across.html',
+    evsm: 'tools/evsm-svg-v3.html', evsmitems: 'tools/evsm-svg-v3.html',
+    evsmanswers: 'tools/evsm-report.html', evsmsession: 'tools/evsm-aggregator.html',
+    outline: 'tools/more-outliner.html',
+    mdl: 'tools/rcn-sd.html'
+  };
+
+  // ?open=<address>&name=<file name>: a file handed over by RCN Opener.
+  // A page can't read a file on the disk by itself, so the opener's little
+  // server (tools/rcn-opener/rcn-open-server.py) hands it over, and the page
+  // loads it as if the file had been picked in its Open box.
+  //
+  // A tool that loads from text says how with RCNFormat.onOpen(fn(text, name)).
+  // Any other tool gets the file put into its first Open box that takes this
+  // kind of file, the same as picking it there.
+  var openHook = null, pendingOpen = null;
+  function onOpen(fn) {
+    openHook = fn;
+    if (pendingOpen) { var p = pendingOpen; pendingOpen = null; fn(p.text, p.name); }
+  }
+  function intoOpenBox(text, name, selector) {
+    var ext = (/\.[a-z0-9]+$/i.exec(name) || ['.json'])[0].toLowerCase();
+    var boxes = document.querySelectorAll(selector || 'input[type=file]');
+    for (var i = 0; i < boxes.length; i++) {
+      var acc = (boxes[i].getAttribute('accept') || '').toLowerCase();
+      if (acc && acc.split(',').map(function (s) { return s.trim(); }).indexOf(ext) < 0 &&
+          !(ext === '.json' && acc.indexOf('application/json') >= 0)) continue;
+      var dt = new DataTransfer();
+      dt.items.add(new File([text], name, { type: ext === '.json' ? 'application/json' : 'text/plain' }));
+      boxes[i].files = dt.files;
+      boxes[i].dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    return false;
+  }
+  function openFromQuery() {
+    var q = new URLSearchParams(location.search), u = q.get('open');
+    if (!u) return;
+    var name = q.get('name') || 'file.json';
+    fetch(u).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
+      return r.text();
+    }).then(function (text) {
+      document.title = name.replace(/\.[a-z0-9]+\.(geo)?json$/i, '').replace(/\.[a-z0-9]+$/i, '') + ' — ' + document.title;
+      if (openHook) openHook(text, name);
+      else if (!intoOpenBox(text, name)) pendingOpen = { text: text, name: name };
+    }).catch(function (e) {
+      console.warn('RCN Opener: could not open ' + name, e);
+      var d = document.createElement('div');
+      d.textContent = 'Could not open ' + name + ': ' + (e.message || e);
+      d.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#7f1d1d;color:#fff;padding:10px 16px;border-radius:8px;font:14px system-ui,sans-serif';
+      document.body.appendChild(d);
+      setTimeout(function () { d.remove(); }, 9000);
+    });
+  }
+  if (typeof document !== 'undefined' && typeof location !== 'undefined' && /[?&]open=/.test(location.search)) {
+    // After the page's own start-up (demo, autosave restore), so the file wins.
+    if (document.readyState === 'complete') setTimeout(openFromQuery, 0);
+    else window.addEventListener('load', function () { setTimeout(openFromQuery, 0); });
+  }
+
+  window.RCNFormat = { TOOLS: TOOLS, PAGES: PAGES, detect: detect, stamp: stamp, fileName: fileName, remember: remember, newer: newer, fromName: fromName, wrongTool: wrongTool, onOpen: onOpen, intoOpenBox: intoOpenBox };
+})();
+
+</script>
+<!-- END rcn-format.js -->
 </head>
 <body>
     <div id="root"></div>
@@ -503,7 +739,7 @@
           return o;
         });
       };
-      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules);
+      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); t.check = s.check; t.status = s.status;
       if (s.type) { t.type = s.type; t.src = s.src; t.alt = s.alt; t.width = s.width; }
       t.children = rebuild(s.children || []);
       return false;
@@ -558,6 +794,7 @@
     if (n.children && n.children.length && isOpen(expanded, n) && n.type !== 'image') {
       n.children.unshift(nl); touched = [n.id];
     } else {
+      if (n.check) nl.check = 'open';        // the next line of a checklist has a box too
       hit.siblings.splice(hit.index + 1, 0, nl); touched = [hit.parent ? hit.parent.id : null];
     }
     return { tree: finish(nodes, t, touched), id: nl.id };
@@ -566,6 +803,7 @@
   function newLineBefore(nodes, id, text) {
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
+    if (hit.node.check) nl.check = 'open';
     hit.siblings.splice(hit.index, 0, nl);
     return { tree: finish(nodes, t, [hit.parent ? hit.parent.id : null]), id: nl.id };
   }
@@ -578,6 +816,8 @@
   function addChild(nodes, id, text) {
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
+    var lastKid = hit.node.children[hit.node.children.length - 1];
+    if (lastKid && lastKid.check) nl.check = 'open';
     hit.node.children.push(nl);
     return { tree: finish(nodes, t, [id]), id: nl.id };
   }
@@ -838,6 +1078,139 @@
     return e;
   }
 
+  // ── Check boxes ──────────────────────────────────────────────────────────
+  //
+  // node.check is 'open' (an empty box), 'done' (a checked one) or not there (no box).
+  // Separate from marks: Gather and Find's Mark All never touch it. Clones share it.
+
+  function canCheck(n) { return n.type !== 'image' && !(n.wiki && n.wiki.as === 'kept'); }
+
+  // state: 'open', 'done' or null (takes the box away)
+  function setChecks(nodes, ids, state) {
+    var t = copy(nodes), want = {}, touched = [];
+    ids.forEach(function (id) { want[id] = true; });
+    walk(t, function (n) {
+      if (!want[n.id] || !canCheck(n)) return;
+      if (state) n.check = state; else delete n.check;
+      touched.push(n.id);
+    });
+    return touched.length ? syncTouched(t, touched) : nodes;
+  }
+
+  // The lines under the given ones that have nothing under them: the ones a checklist is made of.
+  function endLines(nodes, ids) {
+    var out = [];
+    topmost(nodes, ids).forEach(function (id) {
+      walk(find(nodes, id).node.children || [], function (n) { if (!(n.children && n.children.length) && canCheck(n)) out.push(n.id); });
+    });
+    return out;
+  }
+
+  // For every line with boxes somewhere under it: { done, total }, not counting its own box.
+  function checkCounts(nodes) {
+    var out = {};
+    var count = function (list) {
+      var sum = { done: 0, total: 0 };
+      list.forEach(function (n) {
+        var under = count(n.children || []);
+        if (under.total) out[n.id] = under;
+        sum.done += under.done + (n.check === 'done' ? 1 : 0);
+        sum.total += under.total + (n.check ? 1 : 0);
+      });
+      return sum;
+    };
+    count(nodes);
+    return out;
+  }
+
+  function boxSign(n) { return n.check === 'done' ? '☑ ' : n.check ? '☐ ' : ''; }   // in drawings, headings and print
+  function boxText(n) { return n.check === 'done' ? '[x] ' : n.check ? '[ ] ' : ''; }   // in text and Markdown lists
+
+  // ── Status ───────────────────────────────────────────────────────────────
+  //
+  // node.status is one of these, or not there. Each outline can have its own words for
+  // them (statusWords); the ids and colours stay. The sign inside the dot says the same
+  // as the colour, for anyone who cannot tell the colours apart. Clones share it.
+  var STATUSES = [
+    { id: 'stop',    word: 'Stop',    color: '#b91c1c', ink: '#ffffff', text: '#b91c1c', sign: '✕', dot: '🔴' },
+    { id: 'caution', word: 'Caution', color: '#facc15', ink: '#000000', text: '#854d0e', sign: '!', dot: '🟡' },
+    { id: 'go',      word: 'Go',      color: '#15803d', ink: '#ffffff', text: '#15803d', sign: '▶', dot: '🟢' },
+    { id: 'unsure',  word: 'Unsure',  color: '#1d4ed8', ink: '#ffffff', text: '#1d4ed8', sign: '?', dot: '🔵' }
+  ];
+  function statusOf(id) { return STATUSES.filter(function (s) { return s.id === id; })[0] || null; }
+  function statusWord(id, words) { var s = statusOf(id); return s ? String((words && words[id]) || '').trim() || s.word : ''; }
+
+  // status: an id from the list, or null (takes it away)
+  function setStatus(nodes, ids, status) {
+    var t = copy(nodes), want = {}, touched = [];
+    ids.forEach(function (id) { want[id] = true; });
+    walk(t, function (n) {
+      if (!want[n.id] || !canCheck(n)) return;
+      if (statusOf(status)) n.status = status; else delete n.status;
+      touched.push(n.id);
+    });
+    return touched.length ? syncTouched(t, touched) : nodes;
+  }
+
+  // The next one round: red, yellow, green, blue, none.
+  function nextStatus(status) {
+    var i = STATUSES.map(function (s) { return s.id; }).indexOf(status);
+    return i + 1 < STATUSES.length ? STATUSES[i + 1].id : null;
+  }
+
+  // For every line with statuses somewhere under it: { stop: 2, go: 5 }, not counting its own. all: the whole outline.
+  function statusCounts(nodes) {
+    var out = { lines: {}, all: {} };
+    var add = function (to, from) { Object.keys(from).forEach(function (k) { to[k] = (to[k] || 0) + from[k]; }); };
+    var count = function (list) {
+      var sum = {};
+      list.forEach(function (n) {
+        var under = count(n.children || []);
+        if (Object.keys(under).length) out.lines[n.id] = under;
+        add(sum, under);
+        if (statusOf(n.status)) sum[n.status] = (sum[n.status] || 0) + 1;
+      });
+      return sum;
+    };
+    out.all = count(nodes);
+    return out;
+  }
+
+  // The ids to leave out when only one status is shown: not that status, and nothing of that status under them.
+  function hiddenByStatus(nodes, status) {
+    var out = [];
+    var look = function (n) {
+      var keep = n.status === status;
+      (n.children || []).forEach(function (c) { if (look(c)) keep = true; });
+      if (!keep) out.push(n.id);
+      return keep;
+    };
+    nodes.forEach(look);
+    return out;
+  }
+
+  // "Status key: 🔴 Stop · 🟢 Go" for the statuses used, so the colours are not left to speak alone.
+  function statusKey(nodes, words) {
+    var used = statusCounts(nodes).all, has = false;
+    walk(nodes, function (n) { if (/^Status key:/.test(plain(n.text))) has = true; });
+    var list = STATUSES.filter(function (s) { return used[s.id]; });
+    return list.length && !has ? 'Status key: ' + list.map(function (s) { return s.dot + ' ' + statusWord(s.id, words); }).join(' · ') : '';
+  }
+
+  // The signs a line starts with, in headings and drawings (lineSign) and in text and lists (lineText).
+  function statusSign(n) { var s = statusOf(n.status); return s ? s.dot + ' ' : ''; }
+  function signed(n) { return !!(n.check || statusOf(n.status)); }
+  function lineSign(n) { return boxSign(n) + statusSign(n); }
+  function lineText(n) { return boxText(n) + statusSign(n); }
+  // "🔴 words" -> { status: 'stop', words: 'words' }
+  function readStatus(words) {
+    for (var i = 0; i < STATUSES.length; i++) {
+      var d = STATUSES[i].dot;
+      if (words.indexOf(d + ' ') === 0) return { status: STATUSES[i].id, words: words.slice(d.length).replace(/^\s+/, '') };
+    }
+    return { status: null, words: words };
+  }
+
   // ── Mark and Gather ──────────────────────────────────────────────────────
 
   function setMarks(nodes, ids, on) {
@@ -1027,7 +1400,12 @@
     lines.forEach(function (l, i) {
       var level = Math.round(widths[i] / unit);
       var words = l.trim().replace(/^([-*•+]|\d+[.)])\s+/, '');
-      var n = blank(escapeHtml(words));
+      var box = words.match(/^\[([ xX])\]\s+/);
+      if (box) words = words.slice(box[0].length);
+      var st = readStatus(words);
+      var n = blank(escapeHtml(st.words));
+      if (st.status) n.status = st.status;
+      if (box) n.check = box[1] === ' ' ? 'open' : 'done';
       while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
       stack[stack.length - 1].children.push(n);
       stack.push({ level: level, children: n.children });
@@ -1039,7 +1417,7 @@
     depth = depth || 0;
     var out = '';
     nodes.forEach(function (n) {
-      out += '\t'.repeat(depth) + (n.type === 'image' ? '[picture: ' + (n.alt || '') + ']' : plain(n.text)) + '\n';
+      out += '\t'.repeat(depth) + lineText(n) + (n.type === 'image' ? '[picture: ' + (n.alt || '') + ']' : plain(n.text)) + '\n';
       out += toIndentedText(n.children || [], depth + 1);
     });
     return out;
@@ -1061,6 +1439,9 @@
         if (c.nodeType !== 1 || c.nodeName.toLowerCase() !== 'outline') continue;
         var n = blank(escapeHtml(c.getAttribute('text') || c.getAttribute('title') || ''));
         n.comment = c.getAttribute('_note') || '';
+        var st = c.getAttribute('_status');   // OmniOutliner's name for it
+        if (st === 'checked' || st === 'unchecked') n.check = st === 'checked' ? 'done' : 'open';
+        if (statusOf(c.getAttribute('_rcnStatus'))) n.status = c.getAttribute('_rcnStatus');
         var cl = c.getAttribute('_cloneId');
         if (cl) { n.cloneId = cl; groups[cl] = (groups[cl] || 0) + 1; }
         n.children = read(c);
@@ -1093,6 +1474,8 @@
         var text = n.type === 'image' ? '[picture: ' + (n.alt || '') + ']' : plain(String(n.text || '').replace(/<br\s*\/?>/gi, '\n'));
         var x = pad + '<outline text="' + escapeXml(text) + '"';
         if (n.comment && n.comment.trim()) x += ' _note="' + escapeXml(n.comment) + '"';
+        if (n.check) x += ' _status="' + (n.check === 'done' ? 'checked' : 'unchecked') + '"';
+        if (statusOf(n.status)) x += ' _rcnStatus="' + n.status + '"';
         if (n.cloneId != null) x += ' _cloneId="' + escapeXml(n.cloneId) + '"';
         if (n.children && n.children.length) return x + '>\n' + build(n.children, depth + 1) + pad + '</outline>\n';
         return x + '/>\n';
@@ -1114,6 +1497,7 @@
     var label = function (n) {
       var s = n.type === 'image' ? '[picture] ' + (n.alt || '') : plain(n.text).trim();
       if (!s) s = '(blank)';
+      s = lineSign(n) + s;
       return s.length > 90 ? s.slice(0, 88) + '…' : s;
     };
     var place = function (n, depth, parentId) {
@@ -1302,7 +1686,10 @@
           var m = l.match(LIST_LINE), depth = m[1].replace(/\t/g, '    ').length;
           var ordered = /\d/.test(m[2]);
           while (levels.length > 1 && levels[levels.length - 1].depth >= depth) levels.pop();
-          var n = blank((ordered ? escapeHtml(m[2]) + ' ' : '') + wikiInlineToHtml(m[3], type, site));
+          var box = m[3].match(/^\[([ xX])\]\s+/), stat = readStatus(box ? m[3].slice(box[0].length) : m[3]), point = stat.words;
+          var n = blank((ordered ? escapeHtml(m[2]) + ' ' : '') + wikiInlineToHtml(point, type, site));
+          if (box) n.check = box[1] === ' ' ? 'open' : 'done';
+          if (stat.status) n.status = stat.status;
           n.wiki = { as: 'list', id: item.id, ordered: ordered, made: n.text };
           levels[levels.length - 1].children.push(n);
           levels.push({ depth: depth, children: n.children });
@@ -1348,7 +1735,7 @@
   // A list's shape and words, to tell later whether anyone changed it.
   function listSig(first, siblings) {
     var group = siblings.filter(function (n) { return n.wiki && n.wiki.as === 'list' && n.wiki.id === first.wiki.id; });
-    var one = function (n) { return [n.text, (n.children || []).map(one)]; };
+    var one = function (n) { var s = [n.text, (n.children || []).map(one)]; if (n.check) s.push(n.check); if (n.status) s.push(n.status); return s; };
     return JSON.stringify(group.map(one));
   }
 
@@ -1381,7 +1768,7 @@
       items.forEach(function (n) {
         var words = md(n.text), ordered = (n.wiki && n.wiki.ordered) || /^\d+[.)]\s/.test(words);
         words = words.replace(/^\d+[.)]\s+/, '');
-        out.push(new Array(depth + 1).join('  ') + (ordered ? (++k) + '. ' : '- ') + words);
+        out.push(new Array(depth + 1).join('  ') + (ordered ? (++k) + '. ' : '- ') + lineText(n) + words);
         if (n.children && n.children.length) out = out.concat(listText(n.children, depth + 1));
       });
       return out;
@@ -1423,17 +1810,17 @@
           continue;
         }
         if (w.as === 'heading') {
-          push('markdown', n.text === w.made ? w.src : new Array(w.level + 1).join('#') + ' ' + md(n.text), w.id);
+          push('markdown', n.text === w.made && !signed(n) ? w.src : new Array(w.level + 1).join('#') + ' ' + lineSign(n) + md(n.text), w.id);
           under(n, kids, w.level);
           continue;
         }
         if (w.as === 'lead') {
           var restNode = kids[0] && kids[0].wiki && kids[0].wiki.as === 'rest' && kids[0].wiki.id === w.id ? kids[0] : null;
-          var same = n.text === w.made && (restNode ? restNode.text === w.restMade : !w.restMade);
+          var same = n.text === w.made && !signed(n) && !(restNode && signed(restNode)) && (restNode ? restNode.text === w.restMade : !w.restMade);
           if (same) push('markdown', w.src, w.id);
           else {
             var leadWords = md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1');
-            push('markdown', '**' + leadWords + '**' + (restNode ? ' ' + md(restNode.text) : ''), w.id);
+            push('markdown', '**' + lineSign(n) + leadWords + '**' + (restNode ? ' ' + lineSign(restNode) + md(restNode.text) : ''), w.id);
           }
           if (restNode) { emit(restNode.children || [], 99); notes(restNode); }
           under(n, restNode ? kids.slice(1) : kids, 99, restNode ? 1 : 0);
@@ -1441,25 +1828,27 @@
         }
         if (w.as === 'para' || w.as === 'quote' || w.as === 'rest') {
           var type = w.type || 'markdown';
-          if (n.text === w.made) push(type, w.src, w.id);
-          else if (w.as === 'quote') push('markdown', '> ' + md(n.text), w.id);
-          else push(type, htmlToWikiInline(n.text, type), w.id);
+          if (n.text === w.made && !signed(n)) push(type, w.src, w.id);
+          else if (w.as === 'quote') push('markdown', '> ' + lineSign(n) + md(n.text), w.id);
+          else push(type, lineSign(n) + htmlToWikiInline(n.text, type), w.id);
           under(n, kids, 99);
           continue;
         }
         // A line made in the outliner.
         if (kids.length && headingLevel < 1 + maxHeading) {
-          push('markdown', new Array(headingLevel + 2).join('#') + ' ' + md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1'));
+          push('markdown', new Array(headingLevel + 2).join('#') + ' ' + lineSign(n) + md(n.text).replace(/^\*\*([\s\S]*)\*\*$/, '$1'));
           under(n, kids, headingLevel + 1);
           continue;
         }
-        push('markdown', md(n.text));
+        push('markdown', n.check ? '- ' + lineText(n) + md(n.text) : lineSign(n) + md(n.text));
         notes(n);
         if (kids.length && kids.every(function (c) { return !c.comment && !c.wiki && c.type !== 'image'; })) push('markdown', listText(kids, 0).join('\n'));
         else emit(kids, headingLevel);
       }
     };
     emit(nodes, 1);
+    var key = statusKey(nodes, opts.statusWords);
+    if (key) push('markdown', key);
     var pageTitle = plain(title || 'Outline').trim();
     return {
       title: pageTitle,
@@ -1478,6 +1867,9 @@
     remove: remove, indent: indent, outdent: outdent, move: move, promote: promote,
     moveTo: moveTo, moveToEnd: moveToEnd, insertAt: insertAt, freshCopy: freshCopy, copyTo: copyTo, cloneLines: cloneLines,
     expandToLevel: expandToLevel, reveal: reveal,
+    setChecks: setChecks, endLines: endLines, checkCounts: checkCounts, canCheck: canCheck, boxSign: boxSign, boxText: boxText,
+    STATUSES: STATUSES, statusOf: statusOf, statusWord: statusWord, setStatus: setStatus, nextStatus: nextStatus, statusCounts: statusCounts,
+    hiddenByStatus: hiddenByStatus, statusKey: statusKey, statusSign: statusSign, lineSign: lineSign, lineText: lineText,
     setMarks: setMarks, clearMarks: clearMarks, markedIds: markedIds, gather: gather,
     matches: matches, replace: replace, replaceInHtml: replaceInHtml,
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,
@@ -1756,6 +2148,12 @@
             return <div className="plugin-box" ref={boxRef} onKeyDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} />;
         }
 
+        function StatusDot({ status, word, inLine, size, onClick, title }) {
+            const s = C.statusOf(status);
+            return <button type="button" className={`status-dot${inLine ? ' in-line' : ''}`} tabIndex={inLine ? -1 : 0} style={{ background: s.color, color: s.ink, fontSize: size }}
+                title={title} aria-label={word} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>{s.sign}</button>;
+        }
+
         function OutlineNode({ node, depth, index, siblingCount, numberPrefix, parentStyle, parentLabel, x }) {
             const editorRef = useRef(null);
             const nodeRef = useRef(null);
@@ -1764,6 +2162,8 @@
             const isClone = node.cloneId !== null && node.cloneId !== undefined;
             const cloneCount = isClone ? (x.cloneGroups[node.cloneId] || []).length : 0;
             const rule = x.rules[node.id];
+            const counts = x.checkCounts[node.id];
+            const stCounts = x.statusCounts[node.id];
             const lineStyle = (rule && rule.label) || x.numberingStyle;
             const nodeNumber = lineStyle !== 'default' && lineStyle !== 'none' ? C.marker(lineStyle, depth, index, numberPrefix) : '';
             const lineSize = rule && rule.size && SIZES[rule.size] ? SIZES[rule.size] : undefined;   // a rule's size, for the label and comment too
@@ -1824,7 +2224,7 @@
             const gutterDown = (e) => { if (e.button === 0 && !e.target.closest('button')) pick(e); };
 
             return (
-                <div ref={nodeRef} className={`outline-node ${dragClass}${isSelected ? ' selected' : ''}${node.mark ? ' marked' : ''}`} style={{'--depth': depth, paddingLeft: indent, marginTop: rule && rule.space ? `${rule.space}px` : undefined}}>
+                <div ref={nodeRef} className={`outline-node ${dragClass}${isSelected ? ' selected' : ''}${node.mark ? ' marked' : ''}${node.check === 'done' ? ' checked' : ''}`} style={{'--depth': depth, paddingLeft: indent, marginTop: rule && rule.space ? `${rule.space}px` : undefined}}>
                     <div className="node-line" onDragOver={handleDragOver} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); x.onDrop(node.id); }}>
                         <div className={`gutter${nodeNumber ? ' labelled' : ''}`} onMouseDown={gutterDown} title="Click to pick this line. Shift-click picks a run of lines; ⌘-click adds one.">
                             <div className="drag-handle" draggable="true" onDragStart={handleDragStart} onDragEnd={x.onDragEnd}>⋮⋮</div>
@@ -1884,6 +2284,8 @@
                             ) : (
                                 <>
                                 <div className="node-text-container">
+                                    {node.check && <input type="checkbox" className="check-box" style={{fontSize: lineSize}} tabIndex={-1} checked={node.check === 'done'} aria-label={C.plain(node.text) || 'blank line'} title="Click to check or uncheck (⌥X)" onMouseDown={(e) => e.preventDefault()} onChange={() => x.onCheck(node.id)} />}
+                                    {C.statusOf(node.status) && <StatusDot status={node.status} word={x.statusWord(node.status)} inLine size={lineSize ? `calc(${lineSize} * 0.8)` : undefined} title={`${x.statusWord(node.status)}. Click for the next status (⌥S).`} onClick={() => x.run('status', [node.id])} />}
                                     {isClone && <button className="clone-indicator" onClick={() => x.run('nextClone', [node.id])} title={`A clone: ${cloneCount} copies share these words and the lines under them. Click (or ⌥J) to go to the next copy.`}>⚡{cloneCount}</button>}
                                     <div
                                         ref={editorRef}
@@ -1902,6 +2304,8 @@
                                         onDragOver={(e) => e.preventDefault()}
                                         onDrop={(e) => e.preventDefault()}
                                     />
+                                    {stCounts && <span className="status-counts">{C.STATUSES.filter(s => stCounts[s.id]).map(s => <span key={s.id} className="status-count" style={{ color: s.text }} title={`${stCounts[s.id]} under this line: ${x.statusWord(s.id)}`}>{s.sign} {stCounts[s.id]}</span>)}</span>}
+                                    {counts && <span className={`check-count${counts.done === counts.total ? ' all' : ''}`} title="Boxes checked under this line">{counts.done} of {counts.total}</span>}
                                 </div>
                                 {commentShown && (
                                     commentEditing ? (
@@ -1939,6 +2343,9 @@
                                     <button className="action-btn clone-btn" onClick={() => x.run('clone', [node.id])}>⚡ Clone</button>
                                     {isClone && <button className="action-btn" onClick={() => x.run('unclone', [node.id])} title="Keep these words and lines here, but stop following the other copies">Unclone</button>}
                                     <button className="action-btn" onClick={() => x.run('mark', [node.id])}>{node.mark ? 'Unmark' : 'Mark'}</button>
+                                    <button className="action-btn" onClick={() => x.run('box', [node.id])} title="A check box at the front of this line (⌥B)">{node.check ? '− Box' : '☐ Box'}</button>
+                                    <button className="action-btn" onClick={() => x.run('status', [node.id])} title="Red, yellow, green, blue, none (⌥S)">Status</button>
+                                    {hasChildren && <button className="action-btn" onClick={() => x.run('boxUnder', [node.id])} title="Check boxes on every line under this one that has nothing under it">☐ Boxes under</button>}
                                     {hasChildren && <button className="action-btn" onClick={() => x.run('hoist', [node.id])} title="Work on this branch alone (⌥H)">⬆ Hoist</button>}
                                     {hasChildren && <button className="action-btn" onClick={() => x.run('promote', [node.id])} title="Bring the lines under this one up to its level (⌥P)">Promote</button>}
                                     <button className="action-btn" onClick={() => x.run('fold', [node.id])} title="Show only the first line of long words (⌥F)">{node.fold ? 'Unfold' : 'Fold'}</button>
@@ -1954,6 +2361,7 @@
                     {hasChildren && isExpanded && (
                         <div>
                             {node.children.map((child, idx) => {
+                                if (x.hidden && x.hidden.has(child.id)) return null;
                                 const childRule = x.rules[child.id];
                                 const childStyle = (childRule && childRule.label) || x.numberingStyle;
                                 return <OutlineNode key={child.id} node={child} depth={depth + 1} index={idx} siblingCount={node.children.length} parentLabel={labelW}
@@ -1993,7 +2401,10 @@
         // Where the outline is kept in the browser between visits. A snapshot keeps its own, so opening one
         // never replaces the outline MORE (or another snapshot) has kept in the same browser.
         const SNAP = window.EMBEDDED_OUTLINE && window.EMBEDDED_OUTLINE.outline ? window.EMBEDDED_OUTLINE : null;
-        const LS_KEY = SNAP ? 'rcn-outliner-snapshot-' + SNAP.snapshotId : 'rcn-outliner';
+        // A file double-clicked in Finder (RCN Opener, ?open=) keeps its own place in the browser, so it
+        // never writes over the outline you were working on, or over another opened file.
+        const OPENED = SNAP ? null : new URLSearchParams(location.search).get('open');
+        const LS_KEY = SNAP ? 'rcn-outliner-snapshot-' + SNAP.snapshotId : OPENED ? 'rcn-outliner-file-' + OPENED : 'rcn-outliner';
         const LIB_KEY = 'rcn-outliner-rule-library';
 
         const migrateText = (text) => {
@@ -2045,6 +2456,8 @@
             const [lineHeight, setLineHeight] = useState(pick('lineHeight', 1.0));
             const [expanded, setExpanded] = useState(pick('expanded', {}));
             const [docRules, setDocRules] = useState(pick('docRules', []));
+            const [statusWords, setStatusWords] = useState(pick('statusWords', {}));   // this outline's own words for the four statuses
+            const [filter, setFilter] = useState(null);   // { status, hidden }: only lines of one status, and the lines above them, are shown
             const [ruleLibrary, setRuleLibrary] = useState(() => { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '{}'); } catch (e) { return {}; } });
             const [hoistPath, setHoistPath] = useState([]);
             const [selected, setSelected] = useState([]);
@@ -2077,7 +2490,7 @@
             const [notice, setNotice] = useState('');
             const noticeTimer = useRef(null);
             const clipRef = useRef(null);
-            const [exportOpts, setExportOpts] = useState({ what: 'all', fromLevel: 1, toLevel: '', openOnly: false, comments: true, contents: false, header: '', footer: '', pageNumbers: true, skipFirst: true, look: 'outline', labels: true, guides: true, textSize: 'normal', face: 'sans', ruleLooks: true, commentFrom: 1, commentTo: '', mdAs: 'folds', margins: 'normal', marginSize: '2cm', blackOnly: false, keepTogether: true, newPageTop: false });
+            const [exportOpts, setExportOpts] = useState({ what: 'all', shownOnly: true, fromLevel: 1, toLevel: '', openOnly: false, comments: true, contents: false, header: '', footer: '', pageNumbers: true, skipFirst: true, look: 'outline', labels: true, guides: true, textSize: 'normal', face: 'sans', ruleLooks: true, commentFrom: 1, commentTo: '', mdAs: 'folds', margins: 'normal', marginSize: '2cm', blackOnly: false, keepTogether: true, newPageTop: false });
             const [importOpts, setImportOpts] = useState({ how: 'add', text: '', url: '' });
 
             const say = (msg) => { setNotice(msg); clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 4000); };
@@ -2094,11 +2507,11 @@
                 try {
                     localStorage.setItem(LS_KEY, JSON.stringify({
                         outline: o || outline, expanded, style, font, spacing, customSpacing, showComments, title,
-                        nodeMargin, textPadding, lineHeight, docRules, savedAt: savedMeta.at, savedLocation: savedMeta.location
+                        nodeMargin, textPadding, lineHeight, docRules, statusWords, savedAt: savedMeta.at, savedLocation: savedMeta.location
                     }));
                 } catch(e) {}
             };
-            useEffect(() => { persist(outline); }, [outline, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, expanded, docRules]);
+            useEffect(() => { persist(outline); }, [outline, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, expanded, docRules, statusWords]);
 
             // Every change goes through here. Typing in one line within 1.5 seconds is one undo step.
             const commit = (next, textId) => {
@@ -2145,7 +2558,16 @@
             const hoistedNode = hoistPath.length ? (C.find(outline, hoistPath[hoistPath.length - 1].id) || {}).node : null;
             useEffect(() => { if (hoistPath.length && !hoistedNode) setHoistPath([]); }, [outline]);
             const visibleOutline = hoistedNode ? hoistedNode.children : outline;
-            const visibleList = useMemo(() => C.visibleIds(visibleOutline, expanded), [visibleOutline, expanded]);
+            // While only one status is shown, every line above a shown one is open. Lines made or changed
+            // meanwhile stay in sight: what is hidden was settled when the button was clicked.
+            const shownExpanded = filter ? {} : expanded;
+            const visibleList = useMemo(() => C.visibleIds(visibleOutline, shownExpanded).filter(id => !filter || !filter.hidden.has(id)), [visibleOutline, expanded, filter]);
+            const statusWord = (id) => C.statusWord(id, statusWords);
+            const showOnly = (status) => {
+                if (!status || (filter && filter.status === status)) { setFilter(null); return; }
+                if (!C.statusCounts(visibleOutline).all[status]) { say(`No line here is “${statusWord(status)}”.`); return; }
+                setSelected([]); setFilter({ status, hidden: new Set(C.hiddenByStatus(outline, status)) });
+            };
 
             // ── What the commands work on ───────────────────────────────
             const targets = (ids) => ids && ids.length ? ids : selected.length ? selected : currentId ? [currentId] : [];
@@ -2196,6 +2618,7 @@
                         const n = C.nextClone(outline, first);
                         if (!n) { say('This line is not a clone.'); break; }
                         const h = C.find(outline, n);
+                        setFilter(null);
                         if (hoistedNode && !h.ancestors.some(a => a.id === hoistedNode.id)) setHoistPath([]);
                         setExpanded(e => C.reveal(outline, e, [n]));
                         focusLine(n, 'end');
@@ -2205,6 +2628,34 @@
                         const n = C.find(outline, first);
                         commit(C.setMarks(outline, list, n ? !n.node.mark : true)); after();
                         break;
+                    }
+                    // Status: the one asked for, or the next one round. Several lines all take the same.
+                    case 'status': {
+                        const n = C.find(outline, first);
+                        if (!n) { say('Click into a line first.'); break; }
+                        commit(C.setStatus(outline, list, arg === undefined ? C.nextStatus(n.node.status) : arg)); after();
+                        break;
+                    }
+                    // Check boxes. ⌥X checks and unchecks (and gives a line its box if it has none); ⌥B puts boxes on or takes them off.
+                    case 'check': {
+                        const n = C.find(outline, first); if (!n) break;
+                        commit(C.setChecks(outline, list, !n.node.check ? 'open' : n.node.check === 'open' ? 'done' : 'open')); after();
+                        break;
+                    }
+                    case 'box': {
+                        const n = C.find(outline, first); if (!n) break;
+                        if (n.node.check) commit(C.setChecks(outline, list, null));
+                        else commit(C.setChecks(outline, list.filter(id => { const h = C.find(outline, id); return h && !h.node.check; }), 'open'));
+                        after(); break;
+                    }
+                    case 'boxUnder': {
+                        const ends = C.endLines(outline, list);
+                        if (!ends.length) { say('Click into a line that has lines under it, then ☐ Boxes under.'); break; }
+                        const bare = ends.filter(id => !C.find(outline, id).node.check);
+                        // Lines that already have a box keep it, checked or not. When all have one, they come off.
+                        commit(C.setChecks(outline, bare.length ? bare : ends, bare.length ? 'open' : null));
+                        say(bare.length ? `${bare.length} check box${bare.length === 1 ? '' : 'es'} added.` : `${ends.length} check box${ends.length === 1 ? '' : 'es'} taken off. Undo brings them back.`);
+                        after(); break;
                     }
                     case 'clearMarks': commit(C.clearMarks(outline)); break;
                     case 'fold': { const n = C.find(outline, first); const on = !(n && n.node.fold); commit(list.reduce((t, id) => C.setFields(t, id, { fold: on }), outline)); after(); break; }
@@ -2237,7 +2688,7 @@
                 const code = e.code;
                 const digit = /^Digit(\d)$/.exec(code);
                 if (digit) { setExpanded(C.expandToLevel(visibleOutline, +digit[1])); return true; }
-                const map = { KeyP: 'promote', KeyF: 'fold', KeyC: 'commentToggle', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', Period: 'toggle', KeyU: 'unclone' };
+                const map = { KeyP: 'promote', KeyF: 'fold', KeyC: 'commentToggle', KeyM: 'mark', KeyX: 'check', KeyB: 'box', KeyS: 'status', KeyK: 'clone', KeyJ: 'nextClone', Period: 'toggle', KeyU: 'unclone' };
                 if (code === 'KeyH') { if (e.shiftKey) setHoistPath(hoistPath.slice(0, -1)); else run('hoist', ids); return true; }
                 if (code === 'KeyG') { setPanel('gather'); return true; }
                 if (map[code]) { run(map[code], ids); return true; }
@@ -2490,6 +2941,10 @@
                 const base = o.what === 'hoist' && hoistedNode ? [hoistedNode] : outline;
                 const ids = o.what === 'picked' && selected.length ? selected : null;
                 let t = C.scoped(base, { ids, fromLevel: o.fromLevel, toLevel: o.toLevel || null, openOnly: o.openOnly, expanded });
+                if (filter && o.shownOnly) {
+                    const prune = (list) => list.filter(n => !filter.hidden.has(n.id)).map(n => ({ ...n, children: prune(n.children || []) }));
+                    t = prune(t);
+                }
                 if (!o.comments) { t = C.copy(t); C.walk(t, n => { n.comment = ''; }); }
                 else if (o.commentFrom > 1 || o.commentTo) {
                     // Comments only on the levels asked for (level 1 = the top lines of the outline), as MORE's Print Options did.
@@ -2497,6 +2952,11 @@
                     t = C.copy(t); C.walk(t, (n, p, i, depth) => { const level = depth + first; if (level < lo || level > hi) n.comment = ''; });
                 }
                 return t;
+            };
+            // In print and HTML: the sign and the word after the line, in the status colour but readable without it.
+            const statusChip = (node) => {
+                const s = C.statusOf(node.status);
+                return s ? ` <span style="display:inline-block;border:1px solid currentColor;border-radius:0.7em;padding:0 0.5em;font-size:0.75em;font-weight:600;font-style:normal;white-space:nowrap;color:${s.text}">${s.sign} ${C.escapeHtml(statusWord(s.id))}</span>` : '';
             };
             const exportTitle = () => exportOpts.what === 'hoist' && hoistedNode ? C.plain(hoistedNode.text) : title;
 
@@ -2519,14 +2979,14 @@
                     if (node.type === 'image') return `${pad}- ${pic(node)}`;
                     const c = note(node, pad + '  ');
                     // two spaces end the line, so the comment starts a new line inside the same list item
-                    let item = `${pad}- ${htmlToMarkdown(node.text || '')}` + (c ? '  \n' + c : '');
+                    let item = `${pad}- ${C.lineText(node)}${htmlToMarkdown(node.text || '')}` + (c ? '  \n' + c : '');
                     if (node.children && node.children.length) item += '\n' + list(node.children, indent + 1);
                     return item;
                 }).join('\n');
                 const heads = (nodes, depth) => nodes.map(node => {
                     if (node.type === 'image') return pic(node);
                     const c = note(node, '');
-                    let block = `${'#'.repeat(depth + 2)} ${htmlToMarkdown(node.text || '')}` + (c ? '\n\n' + c : '');
+                    let block = `${'#'.repeat(depth + 2)} ${C.lineSign(node)}${htmlToMarkdown(node.text || '')}` + (c ? '\n\n' + c : '');
                     if (node.children && node.children.length) block += '\n\n' + (depth === 0 ? heads(node.children, 1) : list(node.children, 0));
                     return block;
                 }).join('\n\n');
@@ -2538,11 +2998,11 @@
                     const words = htmlToMarkdown(node.text || '').replace(/\n+/g, ' ');
                     if (!(node.children && node.children.length)) {
                         const c = note(node, lead + '  ');
-                        return `${lead}- ${words}` + (c ? '  \n' + c : '');
+                        return `${lead}- ${C.lineText(node)}${words}` + (c ? '  \n' + c : '');
                     }
                     const c = note(node, inner);
                     const open = expanded[node.id] !== false;
-                    return `${lead}> [!note]${open ? '+' : '-'} ${words}` + (c ? '\n' + c : '') + '\n' + folds(node.children, k + 1);
+                    return `${lead}> [!note]${open ? '+' : '-'} ${C.lineSign(node)}${words}` + (c ? '\n' + c : '') + '\n' + folds(node.children, k + 1);
                 }).reduce((out, block, i, all) => {
                     // a box needs an empty line (at its own level) before and after it; list lines sit together
                     if (!i) return block;
@@ -2551,7 +3011,7 @@
                 }, '');
                 const tree = exportTree();
                 const body = how === 'headings' ? heads(tree, 0) : how === 'list' ? list(tree, 0) : folds(tree, 0);
-                download(`${slugOf(exportTitle())}.md`, `# ${C.plain(exportTitle())}\n\n` + body + '\n', 'text/markdown');
+                download(`${slugOf(exportTitle())}.md`, `# ${C.plain(exportTitle())}\n\n` + (C.statusKey(tree, statusWords) ? C.statusKey(tree, statusWords) + '\n\n' : '') + body + '\n', 'text/markdown');
             };
 
             // The printed page (and the HTML export). Two looks:
@@ -2588,7 +3048,7 @@
                     const label = !o.labels ? '' : `<span class="label${num ? '' : ' dot'}"${size || (o.ruleLooks && r.color) ? ` style="${[size, o.ruleLooks && r.color ? 'color:' + r.color : ''].filter(Boolean).join(';')}"` : ''}>${num || '•'}</span>`;
                     const kids = node.children && node.children.length
                         ? `<div class="kids">${outlineWalk(node.children, depth + 1, lineStyle === 'numbered' && num ? num + '.' : '')}</div>` : '';
-                    return `<div class="line${depth === 0 ? ' top' : ''}">${label}<div class="body"><div class="words" id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${node.text || ''}</div>${comment(node, size)}${kids}</div></div>`;
+                    return `<div class="line${depth === 0 ? ' top' : ''}">${label}<div class="body"><div class="words" id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${C.boxSign(node)}${node.text || ''}${statusChip(node)}</div>${comment(node, size)}${kids}</div></div>`;
                 }).join('\n');
 
                 const reportWalk = (nodes, depth) => nodes.map((node, i) => {
@@ -2601,7 +3061,7 @@
                     if (o.ruleLooks && r.space) css.push(`margin-top:${r.space}px`);
                     const lineStyle = r.label || style;
                     const num = o.labels && lineStyle !== 'default' && lineStyle !== 'none' && lineStyle !== 'numbered' ? C.marker(lineStyle, depth, i, '') : '';
-                    let html = `<${tag} id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${num ? `<span class="rlabel">${num}</span>` : ''}${node.text || ''}</${tag}>`;
+                    let html = `<${tag} id="${anchor}"${css.length ? ` style="${css.join(';')}"` : ''}>${num ? `<span class="rlabel">${num}</span>` : ''}${C.boxSign(node)}${node.text || ''}${statusChip(node)}</${tag}>`;
                     html += comment(node);
                     if (node.children && node.children.length) html += reportWalk(node.children, depth + 1);
                     return `<section class="sec${depth === 0 ? ' top' : ''}">${html}</section>`;
@@ -2691,7 +3151,7 @@ ${body}
                 const buildHtml = (nodes, depth) => {
                     let html = '';
                     nodes.forEach(node => {
-                        const text = node.text || '';
+                        const text = C.boxSign(node) + (node.text || '') + statusChip(node);
                         const comment = node.comment && node.comment.trim()
                             ? `<div style="margin:0.2rem 0 0.2rem 1.5rem;color:#6b6355;font-style:italic;border-left:3px solid #6b6355;padding-left:0.5rem;font-size:0.9em">${C.escapeHtml(node.comment.trim())}</div>` : '';
                         const hasChildren = node.children && node.children.length > 0;
@@ -2713,7 +3173,7 @@ ${body}
                     journal: [{ type: 'create', item: { title: pageTitle }, date: Date.now() }]
                 };
             };
-            const exportToWikiPage = () => { const page = C.toFedWikiPage(exportTree(), C.plain(exportTitle())); download(`${C.wikiSlug(page.title) || 'outline'}.json`, JSON.stringify(page, null, 2), 'application/json'); };
+            const exportToWikiPage = () => { const page = C.toFedWikiPage(exportTree(), C.plain(exportTitle()), { statusWords }); download(`${C.wikiSlug(page.title) || 'outline'}.json`, JSON.stringify(page, null, 2), 'application/json'); };
             const exportToFedWiki = () => download(`${slugOf(exportTitle())}.json`, JSON.stringify(buildFedWikiPage(exportTree(), null, C.plain(exportTitle())), null, 2), 'application/json');
 
             const sendToWiki = () => {
@@ -2738,9 +3198,10 @@ ${body}
             // ── Save, load, import ──────────────────────────────────────
             const doSave = (location) => {
                 const now = new Date().toISOString();
-                const data = { outline, expanded, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, docRules, savedAt: now, savedLocation: location || null };
+                let data = { outline, expanded, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, docRules, statusWords, savedAt: now, savedLocation: location || null };
+                if (window.RCNFormat) data = RCNFormat.stamp(data, 'outline');
                 setSavedMeta({ at: now, location: location || null });
-                download(`${C.plain(title).toLowerCase().replace(/\s+/g, '-') || 'more-outline'}-${Date.now()}.json`, JSON.stringify(data, null, 2), 'application/json');
+                download(`${C.plain(title).toLowerCase().replace(/\s+/g, '-') || 'more-outline'}-${Date.now()}.outline.json`, JSON.stringify(data, null, 2), 'application/json');
             };
             const saveOutline = () => {
                 if (navigator.geolocation) navigator.geolocation.getCurrentPosition(
@@ -2754,7 +3215,7 @@ ${body}
                 say('Making the snapshot…');
                 try {
                     const now = new Date().toISOString();
-                    const data = { outline, expanded, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, docRules, savedAt: now, snapshotId: now };
+                    const data = { outline, expanded, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, docRules, statusWords, savedAt: now, snapshotId: now };
                     const doc = document.documentElement.cloneNode(true);
                     const root = doc.querySelector('#root'); if (root) root.innerHTML = '';
                     doc.querySelectorAll('body > iframe, body > input[type="file"], script:not([data-page])').forEach(el => el.remove());
@@ -2789,10 +3250,30 @@ ${body}
                 if (data.nodeMargin !== undefined) setNodeMargin(data.nodeMargin);
                 if (data.textPadding !== undefined) setTextPadding(data.textPadding);
                 if (data.lineHeight !== undefined) setLineHeight(data.lineHeight);
-                setDocRules(data.docRules || []);
+                setDocRules(data.docRules || []); setStatusWords(data.statusWords || {}); setFilter(null);
                 setHoistPath([]); setSelected([]);
                 setSavedMeta({ at: data.savedAt || null, location: data.savedLocation || null });
             };
+            // A file handed over by RCN Opener. Opened again unchanged, or reloaded, your own changes to it
+            // since then are kept; a file that has changed on the disk is read fresh.
+            useEffect(() => {
+                if (!OPENED || !window.RCNFormat) return;
+                RCNFormat.onOpen((text, name) => {
+                    try {
+                        const data = JSON.parse(text);
+                        if (!Array.isArray(data.outline)) throw new Error('there is no outline in it');
+                        let h = 0; for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+                        const mark = text.length + ':' + h, markKey = LS_KEY + '#read';
+                        if (lsData && lsData.outline && localStorage.getItem(markKey) === mark) {
+                            if (JSON.stringify(lsData.outline) !== JSON.stringify(migrateNodes(data.outline))) say('Your own changes to ' + name + ' are still here. For the file as it is on the disk, use Load.');
+                            return;
+                        }
+                        applyLoaded(data);
+                        try { localStorage.setItem(markKey, mark); } catch (e) {}
+                        say('Opened ' + name + '.');
+                    } catch (err) { say('Could not read ' + name + ': ' + err.message); }
+                });
+            }, []);
             const loadOutline = () => {
                 const input = document.createElement('input');
                 input.type = 'file'; input.accept = '.json';
@@ -2894,7 +3375,7 @@ ${body}
                 if (hasContent && window.confirm('Save current document before creating a new one?')) saveOutline();
                 const o = C.fromIndentedText('New Document\n\tStart typing here...');
                 setOutline(o); resetHistory(o);
-                setExpanded({}); setTitle('TITLE'); setStyle('default'); setFont('mono'); setSpacing('normal');
+                setExpanded({}); setTitle('TITLE'); setStatusWords({}); setFilter(null); setStyle('default'); setFont('mono'); setSpacing('normal');
                 setCustomSpacing(false); setNodeMargin(0); setTextPadding(1); setLineHeight(1.0); setHoistPath([]); setSelected([]); setDocRules([]);
                 try { localStorage.removeItem(LS_KEY); } catch(e) {}
             };
@@ -2931,7 +3412,7 @@ ${body}
                 const slides = [];
                 const MAX = 6;
                 const collect = (nodes, depth, maxDepth, out) => nodes.forEach(n => {
-                    out.push({ id: n.id, text: n.text, comment: n.comment, level: depth });
+                    out.push({ id: n.id, text: n.text, box: C.lineSign(n), comment: n.comment, level: depth });
                     if (depth < maxDepth && n.children && n.children.length) collect(n.children, depth + 1, maxDepth, out);
                 });
                 (hoistedNode ? hoistedNode.children : outline).forEach(node => {
@@ -2965,15 +3446,19 @@ ${body}
             const cloneGroupsMap = useMemo(() => C.cloneGroups(outline), [outline]);
             const selectedSet = useMemo(() => new Set(selected), [selected]);
             const marked = useMemo(() => C.markedIds(outline), [outline]);
+            const statusTotals = useMemo(() => C.statusCounts(outline), [outline]);
+            useEffect(() => { if (searchQuery && filter) setFilter(null); }, [searchQuery]);   // Find looks everywhere
+            const checkCounts = useMemo(() => C.checkCounts(outline), [outline]);
 
             const x = {
-                expanded, selectedSet, numberingStyle: style, rules: rulesMap, cloneGroups: cloneGroupsMap, showComments,
+                expanded: shownExpanded, hidden: filter && filter.hidden, statusCounts: statusTotals.lines, statusWord, selectedSet, numberingStyle: style, rules: rulesMap, cloneGroups: cloneGroupsMap, showComments,
                 searchMatchIds, searchCurrentId, dragOverId: dragOverNodeId, dragOverZone,
+                checkCounts, onCheck: (id) => commit(C.setChecks(outline, [id], C.find(outline, id).node.check === 'done' ? 'open' : 'done')),
                 run, onText, onComment, onFields, onEditorKey, onEditorPaste, onPick,
                 onEditorFocus: (id) => { setCurrentId(id); if (selected.length) setSelected([]); },
                 onCommentFull: setCommentFull,
                 newComment, onNewCommentDone: () => setNewComment(null),
-                onToggleExpand: (id) => setExpanded({ ...expanded, [id]: expanded[id] === false }),
+                onToggleExpand: (id) => filter ? say('Click Show all lines first.') : setExpanded({ ...expanded, [id]: expanded[id] === false }),
                 onDragStart: (id) => setDraggedNodeId(id),
                 onDragOver: (id, zone) => { setDragOverNodeId(id); setDragOverZone(zone); },
                 onDrop: handleDrop, onDragEnd: endDrag
@@ -3061,6 +3546,7 @@ ${body}
                                     <label className={hoistedNode ? '' : 'off'}><input type="radio" disabled={!hoistedNode} checked={exportOpts.what === 'hoist'} onChange={() => setExportOpts({ ...exportOpts, what: 'hoist' })} /> The hoisted branch</label>
                                     <label className={selected.length ? '' : 'off'}><input type="radio" disabled={!selected.length} checked={exportOpts.what === 'picked'} onChange={() => setExportOpts({ ...exportOpts, what: 'picked' })} /> The picked lines ({selected.length})</label>
                                     <label>Levels <input type="number" min="1" max="20" value={exportOpts.fromLevel} onChange={e => setExportOpts({ ...exportOpts, fromLevel: Math.max(1, +e.target.value || 1) })} /> to <input type="number" min="1" max="20" placeholder="all" value={exportOpts.toLevel} onChange={e => setExportOpts({ ...exportOpts, toLevel: e.target.value })} /></label>
+                                    {filter && <label><input type="checkbox" checked={exportOpts.shownOnly} onChange={e => setExportOpts({ ...exportOpts, shownOnly: e.target.checked })} /> Only the lines shown now ({statusWord(filter.status)})</label>}
                                     <label><input type="checkbox" checked={exportOpts.openOnly} onChange={e => setExportOpts({ ...exportOpts, openOnly: e.target.checked })} /> Only lines open on screen</label>
                                     <label><input type="checkbox" checked={exportOpts.comments} onChange={e => setExportOpts({ ...exportOpts, comments: e.target.checked })} /> Include comments</label>
                                     <label className={exportOpts.comments ? '' : 'off'}>Comments on levels <input type="number" min="1" max="20" disabled={!exportOpts.comments} value={exportOpts.commentFrom} onChange={e => setExportOpts({ ...exportOpts, commentFrom: Math.max(1, +e.target.value || 1) })} /> to <input type="number" min="1" max="20" placeholder="all" disabled={!exportOpts.comments} value={exportOpts.commentTo} onChange={e => setExportOpts({ ...exportOpts, commentTo: e.target.value })} /></label>
@@ -3149,6 +3635,9 @@ ${body}
                                     <tr><td>⌥C</td><td>Show or hide the line's comment (adds one if none)</td></tr>
                                     <tr><td>⌥M</td><td>Mark or unmark</td></tr>
                                     <tr><td>⌥G</td><td>Gather the marked lines under this one</td></tr>
+                                    <tr><td>⌥B</td><td>Put a check box on the line, or take it off</td></tr>
+                                    <tr><td>⌥X</td><td>Check or uncheck the box</td></tr>
+                                    <tr><td>⌥S</td><td>Status: red, yellow, green, blue, none</td></tr>
                                     <tr><td>⌥K</td><td>Clone</td></tr>
                                     <tr><td>⌥J</td><td>Jump to the next copy of a clone</td></tr>
                                     <tr><td>⌥U</td><td>Unclone</td></tr>
@@ -3202,8 +3691,24 @@ ${body}
                             <button className="btn" onClick={redo} disabled={h.index >= h.list.length - 1}>↷ Redo</button>
                             <button className="btn" onClick={() => { const r = hoistedNode ? C.addChild(outline, hoistedNode.id, 'New section') : C.newLineAtEnd(outline, 'New section'); commit(r.tree); focusLine(r.id, 'end'); }}>+ Section</button>
                             <button className="btn" onClick={() => run('mark')} title="Mark or unmark the line (⌥M)">✔ Mark</button>
+                            <button className="btn" onClick={() => run('box')} title="Put a check box on the line or the lines picked, or take it off (⌥B). ⌥X checks it.">☐ Box</button>
+                            <button className="btn" onClick={() => run('boxUnder')} title="Check boxes on every line under this one that has nothing under it">☐ Boxes under</button>
                             <button className="btn" onClick={() => setPanel(panel === 'gather' ? null : 'gather')} disabled={!marked.length} title="Bring the marked lines under the line you are on (⌥G)">Gather {marked.length ? `(${marked.length})` : ''}</button>
                             {marked.length > 0 && <button className="btn" onClick={() => run('clearMarks')}>Clear Marks</button>}
+                                </div>
+                            </div>
+                            <div className="sidebar-section side-tools-section">
+                                <h3>Status</h3>
+                                {C.STATUSES.map(s => (
+                                    <div key={s.id} className="status-row">
+                                        <StatusDot status={s.id} word={'Set to ' + statusWord(s.id)} title={`Set the line, or the lines picked, to “${statusWord(s.id)}”`} onClick={() => run('status', null, s.id)} />
+                                        <input value={statusWords[s.id] !== undefined ? statusWords[s.id] : s.word} maxLength={30} title="Type your own word for this colour. It is saved with this outline." aria-label={'Word for ' + s.word}
+                                            onChange={e => setStatusWords({ ...statusWords, [s.id]: e.target.value })} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }} />
+                                        <button className={`btn btn-small${filter && filter.status === s.id ? ' on' : ''}`} disabled={!statusTotals.all[s.id] && !(filter && filter.status === s.id)} onClick={() => showOnly(s.id)} title={`Show only the lines set to “${statusWord(s.id)}”, and the lines above them`}>Only {statusTotals.all[s.id] || 0}</button>
+                                    </div>
+                                ))}
+                                <div className="side-tools">
+                            <button className="btn" onClick={() => run('status', null, null)} title="Take the status off the line, or the lines picked">No status</button>
                                 </div>
                             </div>
                             <div className="sidebar-section side-tools-section">
@@ -3330,7 +3835,8 @@ ${body}
                                         onChange={(e) => !hoistedNode && setTitle(e.target.value)}
                                         readOnly={!!hoistedNode} rows="1" placeholder="Document Title" />
                                 </div>
-                                {visibleOutline.map((node, idx) => <OutlineNode key={node.id} node={node} depth={0} index={idx} siblingCount={visibleOutline.length} numberPrefix="" x={x} />)}
+                                {filter && <div className="filter-bar">Showing only “{statusWord(filter.status)}” lines and the lines above them. The others are hidden, not deleted.<button className="dehoist" onClick={() => setFilter(null)}>Show all lines</button></div>}
+                                {visibleOutline.map((node, idx) => filter && filter.hidden.has(node.id) ? null : <OutlineNode key={node.id} node={node} depth={0} index={idx} siblingCount={visibleOutline.length} numberPrefix="" x={x} />)}
                                 <div className={`drop-zone-end ${dropZoneActive ? 'drag-over' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropZoneActive(true); }} onDragLeave={() => setDropZoneActive(false)} onDrop={handleDropZoneDrop}>
                                     {dropZoneActive ? '↓ Drop here to move to bottom ↓' : 'Drop zone - drag items here to move to end'}
                                 </div>
@@ -3356,7 +3862,7 @@ ${body}
                                         <span key={slide.id + ':' + slide.title} className="slide-edit" {...slideEdit(slide.id)} dangerouslySetInnerHTML={{__html: slide.title}} />
                                         {slide.isContinuation && <span style={{color: 'var(--accent)', fontStyle: 'italic', fontSize: '0.8em', marginLeft: '1rem'}}>(Continued)</span>}
                                     </h1>
-                                    <ul>{slide.items.map((item) => <li key={item.id + ':' + item.text} className={`slide-level-${item.level}`}><span className="slide-edit" {...slideEdit(item.id)} dangerouslySetInnerHTML={{__html: item.text}} /></li>)}</ul>
+                                    <ul>{slide.items.map((item) => <li key={item.id + ':' + item.text} className={`slide-level-${item.level}`}>{item.box}<span className="slide-edit" {...slideEdit(item.id)} dangerouslySetInnerHTML={{__html: item.text}} /></li>)}</ul>
                                     {slide.hasMore && <div style={{marginTop: '2rem', color: 'var(--accent)', fontStyle: 'italic', fontWeight: 'bold', textAlign: 'right', fontSize: '1.2rem'}}>→ Continued on next slide...</div>}
                                     {showNotes && [slide, ...slide.items].some(s => s.comment && s.comment.trim()) && (
                                         <div className="speaker-notes">

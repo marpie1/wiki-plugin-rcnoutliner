@@ -9,12 +9,17 @@
     {
       "type": "paragraph",
       "id": "a1b2c3d4e5f60001",
-      "text": "Keys, the MORE way. Return makes a new line; in the middle of a line, the words after the cursor go to the new line. Shift+Return breaks a line without making a new one. Backspace at the start of a line joins it onto the line above; Delete at the end joins the line below. Tab moves a line in, Shift+Tab out. Cmd+Shift+Up and Down (Ctrl+Shift on Windows) move a line up and down. Up and Down go to the line above and below. Double-click or F2 to type in a line. Escape picks the whole line; Shift+Up and Down pick more, and Shift-click or Cmd-click picks with the mouse. With lines picked: Tab, the move keys and Delete work on all of them, Return types in the first, and typing a letter starts typing at the end of the line."
+      "text": "Keys, the MORE way. Return makes a new line; in the middle of a line, the words after the cursor go to the new line. Shift+Return breaks a line without making a new one. Backspace at the start of a line joins it onto the line above; Delete at the end joins the line below. Tab moves a line in, Shift+Tab out. Cmd+Shift+Up and Down (Ctrl+Shift on Windows) move a line up and down. Up and Down go to the line above and below. Click the words of a line to type there. Escape picks the whole line; Shift+Up and Down pick more, and Shift-click or Cmd-click picks with the mouse. With lines picked: Tab, the move keys and Delete work on all of them, Return types in the first, and typing a letter starts typing at the end of the line."
     },
     {
       "type": "paragraph",
       "id": "9f2b6e7a3d1c8054",
-      "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. A rule that gives one branch its own numbers comes along too."
+      "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones, Option-B puts a check box on a line or takes it off, Option-X checks it, and Option-S goes to the next status color. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. One outline can mix styles, such as Roman numerals for the main parts and bullets inside one of them; they come along too. Only the outline you opened MORE from is saved."
+    },
+    {
+      "type": "paragraph",
+      "id": "d4e7b1a9c2f60835",
+      "text": "Check boxes and status colors. Click a line, then Box, to give it a check box; click the box to check it. A heading shows how many boxes under it are checked, such as 2 of 3. Click a line, then Color, for red, yellow, green or blue; click the dot for the next one. Each dot also has its own sign, for anyone who cannot tell the colors apart. The colors start out meaning Stop, Caution, Go and Unsure. Type your own words for them in MORE, and they are saved with the outline. Rest the pointer on a dot to see its word."
     },
     {
       "type": "paragraph",
@@ -164,6 +169,37 @@
         "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
       },
       "date": 1797275998994
+    },
+    {
+      "type": "edit",
+      "id": "a1b2c3d4e5f60001",
+      "item": {
+        "type": "paragraph",
+        "id": "a1b2c3d4e5f60001",
+        "text": "Keys, the MORE way. Return makes a new line; in the middle of a line, the words after the cursor go to the new line. Shift+Return breaks a line without making a new one. Backspace at the start of a line joins it onto the line above; Delete at the end joins the line below. Tab moves a line in, Shift+Tab out. Cmd+Shift+Up and Down (Ctrl+Shift on Windows) move a line up and down. Up and Down go to the line above and below. Click the words of a line to type there. Escape picks the whole line; Shift+Up and Down pick more, and Shift-click or Cmd-click picks with the mouse. With lines picked: Tab, the move keys and Delete work on all of them, Return types in the first, and typing a letter starts typing at the end of the line."
+      },
+      "date": 1797727608569
+    },
+    {
+      "type": "edit",
+      "id": "9f2b6e7a3d1c8054",
+      "item": {
+        "type": "paragraph",
+        "id": "9f2b6e7a3d1c8054",
+        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones, Option-B puts a check box on a line or takes it off, Option-X checks it, and Option-S goes to the next status color. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. One outline can mix styles, such as Roman numerals for the main parts and bullets inside one of them; they come along too. Only the outline you opened MORE from is saved."
+      },
+      "date": 1797727608570
+    },
+    {
+      "type": "add",
+      "id": "d4e7b1a9c2f60835",
+      "item": {
+        "type": "paragraph",
+        "id": "d4e7b1a9c2f60835",
+        "text": "Check boxes and status colors. Click a line, then Box, to give it a check box; click the box to check it. A heading shows how many boxes under it are checked, such as 2 of 3. Click a line, then Color, for red, yellow, green or blue; click the dot for the next one. Each dot also has its own sign, for anyone who cannot tell the colors apart. The colors start out meaning Stop, Caution, Go and Unsure. Type your own words for them in MORE, and they are saved with the outline. Rest the pointer on a dot to see its word."
+      },
+      "after": "9f2b6e7a3d1c8054",
+      "date": 1797727608574
     }
   ]
 }

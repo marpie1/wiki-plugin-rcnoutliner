@@ -81,14 +81,16 @@ function caretEdge(el, which) {
 // ─── Single node component ───────────────────────────────────────────────────
 
 // The outline style MORE sent with → Wiki Item (Harvard, legal 1.1, bullets…), or a rule's own label for a branch.
-function labelOf(node, depth, index, prefix, x) {
-  const r = x.rules[node.id]
-  const s = (r && r.label) || x.outlineStyle
-  return s && s !== 'default' && s !== 'none' ? { style: s, text: C.marker(s, depth, index, prefix) } : { style: s, text: '' }
-}
+// Worked out for the whole outline by C.lineLabels, the same as in MORE, so mixed styles come out the same.
 
-function Node({ node, x, depth = 0, index = 0, prefix = '' }) {
-  const label = labelOf(node, depth, index, prefix, x)
+// Keep the cursor where it is when a box or dot on the line is clicked.
+const stay = e => e.preventDefault()
+
+function Node({ node, x }) {
+  const label = x.labels[node.id] || { text: '' }
+  const status = C.statusOf(node.status)
+  const boxes = x.boxCounts[node.id]
+  const colors = x.colorCounts[node.id]
   const isExpanded = x.expanded[node.id] !== false
   const hasChildren = node.children && node.children.length > 0
   const isEditing = x.editingId === node.id
@@ -97,7 +99,7 @@ function Node({ node, x, depth = 0, index = 0, prefix = '' }) {
   return (
     <div class="rcn-node">
       <div
-        class={'rcn-node-row' + (isSelected ? ' rcn-node-selected' : '') + (node.mark ? ' rcn-node-marked' : '')}
+        class={'rcn-node-row' + (isSelected ? ' rcn-node-selected' : '') + (node.mark ? ' rcn-node-marked' : '') + (node.check === 'done' ? ' rcn-node-done' : '')}
         tabIndex={isSelected ? 0 : -1}
         data-row-id={node.id}
         onMouseDown={e => { if (!isEditing && (e.shiftKey || e.metaKey || e.ctrlKey)) e.preventDefault() }}
@@ -120,6 +122,10 @@ function Node({ node, x, depth = 0, index = 0, prefix = '' }) {
           {hasChildren ? (isExpanded ? '▾' : '▸') : '·'}
         </span>
         {label.text && <span class="rcn-label">{label.text}</span>}
+        {node.check && <input type="checkbox" class="rcn-box" tabIndex={-1} checked={node.check === 'done'} aria-label={C.plain(node.text) || 'blank line'}
+          title="Click to check or uncheck (⌥X)" onMouseDown={stay} onClick={e => e.stopPropagation()} onChange={() => x.onLine('check', node.id)} />}
+        {status && <button type="button" class="rcn-dot" tabIndex={-1} style={{ background: status.color, color: status.ink }} aria-label={x.statusWord(status.id)}
+          title={x.statusWord(status.id) + '. Click for the next color (⌥S).'} onMouseDown={stay} onClick={e => { e.stopPropagation(); x.onLine('status', node.id) }}>{status.sign}</button>}
         {node.mark && <span class="rcn-mark" title="Marked">✔</span>}
         {isClone && <span class="rcn-clone" title="A clone: every copy shares these words and the lines under them. ⌥J goes to the next copy.">⚡</span>}
 
@@ -141,6 +147,8 @@ function Node({ node, x, depth = 0, index = 0, prefix = '' }) {
             dangerouslySetInnerHTML={{ __html: node.text || '<em style="color:#aaa">empty</em>' }}
           />
         )}
+        {colors && C.STATUSES.filter(s => colors[s.id]).map(s => <span key={s.id} class="rcn-count" style={{ color: s.text }} title={colors[s.id] + ' under this line: ' + x.statusWord(s.id)}>{s.sign} {colors[s.id]}</span>)}
+        {boxes && <span class={'rcn-count rcn-count-boxes' + (boxes.done === boxes.total ? ' rcn-count-all' : '')} title="Boxes checked under this line">{boxes.done} of {boxes.total}</span>}
       </div>
 
       {x.commentEdit === node.id ? (
@@ -160,8 +168,7 @@ function Node({ node, x, depth = 0, index = 0, prefix = '' }) {
 
       {hasChildren && isExpanded && (
         <div class="rcn-children">
-          {node.children.map((child, i) => <Node key={child.id} node={child} x={x} depth={depth + 1} index={i}
-            prefix={label.style === 'numbered' && label.text && (((x.rules[child.id] || {}).label) || x.outlineStyle) === 'numbered' ? label.text + '.' : ''} />)}
+          {node.children.map(child => <Node key={child.id} node={child} x={x} />)}
         </div>
       )}
     </div>
@@ -182,6 +189,7 @@ function OutlinerPlugin({ item, $item }) {
   const [title, setTitle] = useState(() => item.outlineTitle || '')
   const [outlineStyle, setOutlineStyle] = useState(() => item.outlineStyle || 'default')
   const [docRules, setDocRules] = useState(() => item.docRules || [])
+  const [statusWords, setStatusWords] = useState(() => item.statusWords || {})   // this outline's own words for the colors, typed in MORE
   const [expanded, setExpanded] = useState({})
   const [selected, setSelected] = useState([])
   const [editingId, setEditingId] = useState(() => startTyping.has(item.id) && item.outline && item.outline[0] ? item.outline[0].id : null)
@@ -274,11 +282,11 @@ function OutlinerPlugin({ item, $item }) {
   const vis = () => C.visibleIds(outline, expanded)
 
   // Commands shared by typing and picked lines.
-  const run = (cmd) => {
-    const ids = targets()
-    if (!ids.length) return
+  const run = (cmd, only) => {
+    const ids = only || targets()
+    if (!ids.length) { if (cmd === 'box' || cmd === 'status') say('Click a line first.'); return }
     const base = current()
-    const keep = () => { if (editingId != null) focusReq.current = { edit: editingId, caret: caretNow() }; else focusReq.current = { select: endRef.current || ids[ids.length - 1] } }
+    const keep = () => { if (editingId != null) focusReq.current = { edit: editingId, caret: caretNow() }; else if (!only) focusReq.current = { select: endRef.current || ids[ids.length - 1] } }
     switch (cmd) {
       case 'indent': keep(); commit(C.indent(base, ids)); setExpanded(e => { const n = { ...e }; ids.forEach(id => { const h = C.find(base, id); if (h && h.index > 0) n[h.siblings[h.index - 1].id] = true }); return n }); break
       case 'outdent': keep(); commit(C.outdent(base, ids)); break
@@ -294,6 +302,14 @@ function OutlinerPlugin({ item, $item }) {
         break
       }
       case 'mark': { keep(); const h = C.find(base, ids[0]); commit(C.setMarks(base, ids, h ? !h.node.mark : true)); break }
+      // Check boxes and status colors, as in MORE: ⌥B puts a box on or takes it off, ⌥X checks it, ⌥S goes to the next color.
+      case 'box': {
+        const h = C.find(base, ids[0]); if (!h) break
+        keep(); commit(h.node.check ? C.setChecks(base, ids, null) : C.setChecks(base, ids.filter(id => { const n = C.find(base, id); return n && !n.node.check }), 'open'))
+        break
+      }
+      case 'check': { const h = C.find(base, ids[0]); if (!h) break; keep(); commit(C.setChecks(base, ids, h.node.check === 'open' ? 'done' : 'open')); break }
+      case 'status': { const h = C.find(base, ids[0]); if (!h) break; keep(); commit(C.setStatus(base, ids, C.nextStatus(h.node.status))); break }
       case 'clone': { const r = C.cloneLines(base, ids); if (r.refused) say('A clone cannot go inside a copy of itself.'); else { keep(); commit(r.tree); say('Clone made: change one copy and every copy changes.') } break }
       case 'unclone': keep(); commit(C.unclone(base, ids)); break
       case 'nextClone': {
@@ -320,7 +336,7 @@ function OutlinerPlugin({ item, $item }) {
     if (!e.altKey || e.metaKey || e.ctrlKey) return false
     const digit = /^Digit(\d)$/.exec(e.code)
     if (digit) { setExpanded(C.expandToLevel(outline, +digit[1])); return true }
-    const map = { KeyP: 'promote', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', KeyU: 'unclone', Period: 'toggle', KeyC: 'comment' }
+    const map = { KeyP: 'promote', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', KeyU: 'unclone', Period: 'toggle', KeyC: 'comment', KeyB: 'box', KeyX: 'check', KeyS: 'status' }
     if (map[e.code]) { run(map[e.code]); return true }
     return false
   }
@@ -489,10 +505,21 @@ function OutlinerPlugin({ item, $item }) {
   }
 
   // Listen for round-trip from MORE popup
+  // Every outline on the page hears MORE, so each checks that the save is for it: the item MORE was opened from.
+  // A page and its forked copy can show the same item; then it is the one whose MORE button was clicked.
+  const isForMe = (itemId) => {
+    const p = window._rcnOutlinerPending
+    if (itemId && itemId !== item.id) return false
+    if (!p) return true
+    if (p.item.id !== item.id) return !!itemId
+    const from = p.$item && p.$item[0]
+    return !from || !from.isConnected || from === $itemRef.current[0]
+  }
   useEffect(() => {
     const handler = (event) => {
       if (!event.data || event.data.toolType !== 'rcn-outliner') return
       if (event.data.action === 'saveOutline') {
+        if (!isForMe(event.data.itemId)) return
         const newOutline = C.normalize(event.data.outline || [])
         const newTitle = event.data.title || ''
         setOutline(newOutline)
@@ -503,6 +530,10 @@ function OutlinerPlugin({ item, $item }) {
         if (Array.isArray(event.data.docRules)) {
           if (event.data.docRules.length) item.docRules = event.data.docRules; else delete item.docRules
           setDocRules(event.data.docRules)
+        }
+        if (event.data.statusWords) {
+          if (Object.keys(event.data.statusWords).length) item.statusWords = event.data.statusWords; else delete item.statusWords
+          setStatusWords(event.data.statusWords)
         }
         persist()
       }
@@ -520,7 +551,10 @@ function OutlinerPlugin({ item, $item }) {
 
   const isEmpty = !outline || outline.length === 0
   const rules = useMemo(() => C.effectiveRules(outline || [], docRules), [outline, docRules])
-  const x = { outlineStyle, rules, expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
+  const labels = useMemo(() => C.lineLabels(outline || [], rules, outlineStyle), [outline, rules, outlineStyle])
+  const boxCounts = useMemo(() => C.checkCounts(outline || []), [outline])
+  const colorCounts = useMemo(() => C.statusCounts(outline || []).lines, [outline])
+  const x = { labels, boxCounts, colorCounts, statusWord: id => C.statusWord(id, statusWords), onLine: (cmd, id) => run(cmd, [id]), expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
     onSelect, onEdit: id => editLine(id, 'end'),
     onEditAt: (id, caret) => { anchorRef.current = id; endRef.current = id; editLine(id, caret) },
     commentEdit, showComments,
@@ -548,7 +582,7 @@ function OutlinerPlugin({ item, $item }) {
         </div>
       ) : (
         <div class="rcn-outliner-tree">
-          {outline.map((node, i) => <Node key={node.id} node={node} x={x} index={i} />)}
+          {outline.map(node => <Node key={node.id} node={node} x={x} />)}
         </div>
       )}
 
@@ -557,8 +591,10 @@ function OutlinerPlugin({ item, $item }) {
         <button class="rcn-tb-btn" title="Write a comment on the line you are in or have picked (⌥C)"
           onMouseDown={e => e.preventDefault() /* keep the line you are in */}
           onClick={addComment}>+ Comment</button>
+        <button class="rcn-tb-btn" title="Put a check box on the line you are in or the lines picked, or take it off (⌥B)" onMouseDown={stay} onClick={() => run('box')}>☐ Box</button>
+        <button class="rcn-tb-btn" title={'Color: ' + C.STATUSES.map(s => x.statusWord(s.id)).join(', ') + ', then none (⌥S). Type your own words for the colors in MORE.'} onMouseDown={stay} onClick={() => run('status')}>● Color</button>
         <button class="rcn-tb-btn" onClick={() => setShowComments(v => !v)} title="Show or hide every comment in this outline (⌥C hides or shows one, or adds one)">{showComments ? 'Hide comments' : 'Show comments'}</button>
-        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Click the words to type there · Esc picks the whole line, Shift+↑↓ or Shift-click picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥C comment (add, hide, show) · click a comment to change it · ⌥M mark · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
+        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Click the words to type there · Esc picks the whole line, Shift+↑↓ or Shift-click picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥C comment (add, hide, show) · click a comment to change it · ⌥M mark · ⌥B check box · ⌥X check it · ⌥S color · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
         {dirty && <span class="rcn-saved-badge">✓</span>}
       </div>
     </div>
@@ -652,6 +688,7 @@ const CSS = `
 .rcn-children { margin-left: 6px; border-left: 1px solid #e0e0e0; padding-left: 10px; }
 .rcn-outliner-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 4px;
@@ -661,6 +698,13 @@ const CSS = `
 .rcn-saved-badge { font-size: 11px; color: #4a9; }
 .rcn-node-marked .rcn-node-text { background: rgba(250, 204, 21, 0.2); }
 .rcn-mark { color: #15803d; font-size: 11px; font-weight: bold; }
+/* Check boxes and status colors look as they do in MORE. */
+.rcn-box { flex-shrink: 0; width: 13px; height: 13px; margin: 0 3px 0 0; align-self: flex-start; position: relative; top: 4px; accent-color: #15803d; cursor: pointer; }
+.rcn-dot { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin: 0 3px 0 0; align-self: flex-start; position: relative; top: 3px; padding: 0; border: 1px solid rgba(0,0,0,0.35); border-radius: 50%; font: 700 9px/1 system-ui, sans-serif; cursor: pointer; }
+.rcn-count { flex-shrink: 0; align-self: flex-start; margin: 2px 0 0 3px; padding: 0 5px; border: 1px solid currentColor; border-radius: 9px; font-size: 10px; line-height: 14px; font-weight: 600; white-space: nowrap; }
+.rcn-count-boxes { color: #666; border-color: #bbb; font-weight: 400; }
+.rcn-count-all { color: #15803d; border-color: #15803d; font-weight: 600; }
+.rcn-node-done .rcn-node-text { color: #666; }
 .rcn-clone { color: #7c3aed; font-size: 11px; }
 .rcn-notice { font-size: 11px; color: #92400e; background: #fff7ed; padding: 0 5px; border-radius: 3px; }
 .rcn-keys-hint { font-size: 11px; color: #888; cursor: help; margin-left: auto; }
@@ -759,7 +803,9 @@ if (typeof window !== 'undefined') {
             outline: pending.item.outline,
             title: pending.item.outlineTitle || '',
             style: pending.item.outlineStyle || '',
-            docRules: pending.item.docRules || null
+            docRules: pending.item.docRules || null,
+            statusWords: pending.item.statusWords || null,
+            itemId: pending.item.id
           }, '*')
         }
       } else if (data.action === 'showResult') {

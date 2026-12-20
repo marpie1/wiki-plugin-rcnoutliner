@@ -2508,6 +2508,7 @@
             const [lineHeight, setLineHeight] = useState(pick('lineHeight', 1.0));
             const [expanded, setExpanded] = useState(pick('expanded', {}));
             const [docRules, setDocRules] = useState(pick('docRules', []));
+            const wikiItemRef = useRef(null);   // the wiki item this outline came from; → Wiki Item saves into that one only
             const [statusWords, setStatusWords] = useState(pick('statusWords', {}));   // this outline's own words for the four statuses
             const [filter, setFilter] = useState(null);   // { status, hidden }: only lines of one status, and the lines above them, are shown
             const [ruleLibrary, setRuleLibrary] = useState(() => { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '{}'); } catch (e) { return {}; } });
@@ -3003,8 +3004,11 @@
                     if (ev.data && ev.data.action === 'loadOutline') {
                         if (ev.data.outline) { const o = migrateNodes(ev.data.outline); setOutline(o); resetHistory(o); }
                         if (ev.data.title) setTitle(ev.data.title);
-                        if (ev.data.style) setStyle(ev.data.style);
-                        if (Array.isArray(ev.data.docRules)) setDocRules(ev.data.docRules);
+                        // The look belongs to the item: without its own, it must not take on the last outline's.
+                        setStyle(ev.data.style || 'default');
+                        setDocRules(Array.isArray(ev.data.docRules) ? ev.data.docRules : []);
+                        setStatusWords(ev.data.statusWords || {}); setFilter(null);
+                        wikiItemRef.current = ev.data.itemId || null;
                     }
                 };
                 window.addEventListener('message', handler);
@@ -3257,7 +3261,7 @@ ${body}
             };
             const sendToWikiItem = () => {
                 if (!window.opener) { say('Not opened from a wiki item. Use → Wiki Ghost, or Export / Print.'); return; }
-                window.opener.postMessage({ toolType: 'rcn-outliner', action: 'saveOutline', outline, title, style, docRules }, '*');
+                window.opener.postMessage({ toolType: 'rcn-outliner', action: 'saveOutline', outline, title, style, docRules, statusWords, itemId: wikiItemRef.current }, '*');
                 window.opener.focus();
             };
 

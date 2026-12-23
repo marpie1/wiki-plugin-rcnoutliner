@@ -286,6 +286,24 @@
         .check-count { flex-shrink: 0; white-space: nowrap; align-self: flex-start; font-size: 0.72rem; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.05rem 0.45rem; margin: 0.15rem 0 0 0.4rem; }
         .check-count.all { color: #15803d; border-color: #15803d; font-weight: 600; }
 
+        /* ── Loop notes (an experiment, Dec 2026) ── */
+        .loop-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.15rem 0.45rem; margin: 0.15rem 0; padding: 0.2rem 0.4rem 0.2rem 0.75rem; border-left: 3px solid #b45309; font-size: calc(var(--tfs) * 0.92); line-height: 1.4; color: var(--text-primary, inherit); }
+        .loop-row.across { border-left-color: #0f766e; }
+        .loop-go { background: none; border: none; padding: 0; font: inherit; font-weight: 600; color: #b45309; cursor: pointer; text-align: left; }
+        .loop-row.across .loop-go { color: #0f766e; }
+        .loop-go:hover { text-decoration: underline; }
+        .loop-go:disabled { color: var(--text-secondary); cursor: default; text-decoration: none; }
+        .loop-more { color: var(--text-secondary); }
+        .loop-small { background: none; border: 1px solid var(--border); border-radius: 3px; padding: 0 0.4rem; font: 0.75rem/1.5 system-ui, sans-serif; color: var(--text-secondary); cursor: pointer; }
+        .loop-small:hover { border-color: var(--accent); color: var(--accent); }
+        .via-row { font: 0.8rem/1.35 system-ui, sans-serif; color: #1d4ed8; padding: 0 0.4rem 0 0.4rem; cursor: pointer; }
+        .via-row:hover { text-decoration: underline; }
+        .loop-form.via { border-left-color: #1d4ed8; background: rgba(29,78,216,0.04); }
+        .loop-form { border-left: 3px solid #b45309; padding: 0.5rem 0.75rem; margin: 0.25rem 0; background: rgba(180,83,9,0.05); display: grid; gap: 0.5rem; font: 0.85rem/1.4 system-ui, sans-serif; max-width: 40rem; }
+        .loop-form label { display: grid; gap: 0.15rem; }
+        .loop-form select, .loop-form input { font: inherit; padding: 0.3rem; border: 1px solid var(--border); background: #fff; color: #000; width: 100%; min-width: 0; }
+        .loop-into { flex-shrink: 0; align-self: flex-start; white-space: nowrap; font: 600 0.72rem/1.4 system-ui, sans-serif; color: #b45309; background: none; border: 1px solid #b45309; border-radius: 0.6rem; padding: 0.05rem 0.45rem; margin: 0.15rem 0 0 0.4rem; cursor: pointer; }
+
         /* ── Status dots (Dec 2026) ── */
         .status-dot { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 1.25em; height: 1.25em; border: 1px solid rgba(0,0,0,0.35); border-radius: 50%; padding: 0; font: 700 0.7rem/1 system-ui, sans-serif; cursor: pointer; }
         .status-dot.in-line { width: 1.5em; height: 1.5em; font-size: calc(var(--tfs) * 0.8); margin: calc(2px + var(--tpt) + (var(--tlh) * var(--tfs) - var(--tfs) * 1.2) / 2) 0.35em 0 0; }
@@ -606,7 +624,7 @@
  * copies it into the plugin's src/. Edit here, never the pasted copies.
  *
  * An outline is an array of lines. A line is
- *   { id, text (HTML), comment, cloneId, cid, children, mark, fold, commentHidden, rules, type, src, alt, width }
+ *   { id, text (HTML), comment, cloneId, cid, children, mark, fold, commentHidden, rules, loops, via, type, src, alt, width }
  * Every operation takes an outline and returns a new one; the old one is never changed,
  * so undo can keep it.
  *
@@ -741,6 +759,7 @@
         });
       };
       t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); t.check = s.check; t.status = s.status;
+      if (s.loops && s.loops.length) t.loops = copy(s.loops); else delete t.loops;
       if (s.type) { t.type = s.type; t.src = s.src; t.alt = s.alt; t.width = s.width; }
       t.children = rebuild(s.children || []);
       return false;
@@ -853,6 +872,7 @@
     var at = plain(String(prev.node.text || '').replace(/<br\s*\/?>/gi, '')).length;
     prev.node.text = joinHtml(prev.node.text, hit.node.text);
     if (!prev.node.comment && hit.node.comment) prev.node.comment = hit.node.comment;
+    joinLoops(t, hit.node, prev.node);
     var kids = hit.node.children || [];
     hit.siblings.splice.apply(hit.siblings, [hit.index, 1].concat(kids));
     return { tree: finish(nodes, t, [prevId, hit.parent ? hit.parent.id : null]), id: prevId, caret: at };
@@ -990,8 +1010,10 @@
 
   // A plain copy: new ids everywhere, no clone ties, no marks.
   function freshCopy(n) {
-    var o = copy(n);
-    walk([o], function (x) { x.id = uid(); x.cloneId = null; delete x.cid; x.mark = false; });
+    var o = copy(n), now = {};
+    walk([o], function (x) { var was = x.id; x.id = uid(); now[String(was)] = x.id; x.cloneId = null; delete x.cid; x.mark = false; });
+    // a loop note that stays inside the copied lines points to the copy; one that leaves them still points where it did
+    walk([o], function (x) { (x.loops || []).forEach(function (l) { l.id = uid(); if (now[String(l.to)]) l.to = now[String(l.to)]; }); if (x.via && now[String(x.via.from)]) x.via.from = now[String(x.via.from)]; });
     return o;
   }
 
@@ -1539,6 +1561,350 @@
     return '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <head>\n    <title>' + escapeXml(title || 'Outline') + '</title>\n    <dateCreated>' + now + '</dateCreated>\n    <dateModified>' + now + '</dateModified>\n  </head>\n  <body>\n' + build(nodes, 0) + '  </body>\n</opml>\n';
   }
 
+  // ── Loop notes (an experiment, Dec 2026) ─────────────────────────────────
+  //
+  // An outline is a tree, so it has no place for an arrow that leads back up, or across to
+  // another branch. A loop note keeps that arrow on the line it starts from:
+  //   node.loops = [{ id, to, was, words, sign, name, kind }]
+  //   to     the id of the line it leads to, so renaming that line does no harm
+  //   was    that line's words when last chosen, for when the line has been deleted
+  //   words  the arrow, as a sentence
+  //   sign   '+' more leads to more, '-' more leads to less, '' not said
+  //   note   more about the arrow, such as its source (brought in from the Graph Tool)
+  //   sign   can also be '?', a sign the drawing says is an open question
+  //   kind   'grows' on itself, 'steady' holds itself steady, '' not said (loops only)
+  // Clones share their loop notes: what a line leads to is true wherever the line stands.
+
+  // The line a note leads to. If it was one copy of a clone and has gone, the same line under another copy.
+  function loopTarget(nodes, l) {
+    var id = String(l.to), exact = null, twin = null;
+    walk(nodes, function (n) { if (String(n.id) === id) exact = exact || n; else if (n.cid != null && String(n.cid) === id) twin = twin || n; });
+    return exact || twin;
+  }
+
+  // One key for a line and all its clones, so they count as the same thing.
+  function sameLineKeys(nodes) {
+    var keys = {};
+    walk(nodes, function (n, p, i, d, anc) {
+      keys[n.id] = n.cloneId != null ? 'c' + n.cloneId
+        : n.cid != null && anc.some(function (a) { return a.cloneId != null; }) ? 'k' + n.cid : 'i' + n.id;
+    });
+    return keys;
+  }
+
+  // Every loop note, worked out in one pass:
+  //   { from: { lineId: [{ note, target, words, isLoop }] }, into: { lineId: [{ id, words, isLoop }] } }
+  // isLoop: following the outline down, and the other notes, the target leads to this line again.
+  function loopMap(nodes) {
+    var from = {}, into = {}, all = [];
+    walk(nodes, function (n) { (n.loops || []).forEach(function (l) { all.push({ line: n, note: l, target: loopTarget(nodes, l) }); }); });
+    if (!all.length) return { from: from, into: into, count: 0 };
+    var keys = sameLineKeys(nodes), next = {};
+    var arrow = function (a, b) { (next[a] = next[a] || {})[b] = true; };
+    walk(nodes, function (n, p) { if (p) arrow(keys[p.id], keys[n.id]); });
+    all.forEach(function (x) { if (x.target) arrow(keys[x.line.id], keys[x.target.id]); });
+    var leads = function (a, b) {
+      var seen = {}, todo = [a];
+      while (todo.length) { var k = todo.pop(); if (k === b) return true; if (seen[k]) continue; seen[k] = true; todo = todo.concat(Object.keys(next[k] || {})); }
+      return false;
+    };
+    all.forEach(function (x) {
+      var isLoop = !!x.target && leads(keys[x.target.id], keys[x.line.id]);
+      (from[x.line.id] = from[x.line.id] || []).push({ note: x.note, target: x.target, isLoop: isLoop, words: x.target ? plain(x.target.text).trim() || '(blank)' : x.note.was || '' });
+      if (x.target) (into[x.target.id] = into[x.target.id] || []).push({ id: x.line.id, isLoop: isLoop, words: plain(x.line.text).trim() || '(blank)' });
+    });
+    return { from: from, into: into, count: all.length };
+  }
+
+  function loopLead(l) { return l.isLoop ? '↩ Leads back to' : '↪ Also leads to'; }
+  function loopSignWords(sign) { return sign === '+' ? 'More leads to more' : sign === '-' ? 'More leads to less' : sign === '?' ? 'Not yet known whether more leads to more or to less' : ''; }
+  function loopKindWords(l) {
+    var name = String(l.note.name || '').trim(), kind = l.isLoop ? l.note.kind : '';
+    var says = kind === 'grows' ? 'grows on itself' : kind === 'steady' ? 'holds itself steady' : '';
+    if (!l.isLoop) return '';
+    return name && says ? 'Loop “' + name + '” ' + says : name ? 'Loop “' + name + '”' : says ? 'This loop ' + says : '';
+  }
+  // The whole note as plain words, for print, Markdown, wiki pages and hover notes.
+  function loopSentence(l) {
+    var end = function (s) { s = String(s || '').trim(); return !s ? '' : /[.!?…]["”’')]*$/.test(s) ? s : s + '.'; };
+    var first = loopLead(l) + ' “' + l.words + '”' + (l.target ? '' : ' (that line has been deleted)');
+    return [end(first), end(l.note.words), end(loopSignWords(l.note.sign)), end(loopKindWords(l)), end(l.note.note)].filter(Boolean).join(' ');
+  }
+
+  // The arrow from the line above to this one, when it says more than "goes under":
+  //   node.via = { from, words, sign, note }
+  // from is the id of the line above. Move the line under another one and the words no longer
+  // hold, so they are not shown or drawn; move it back and they return.
+  function viaOf(n, parent) {
+    var v = n.via;
+    return v && parent && (String(v.from) === String(parent.id) || (parent.cid != null && String(v.from) === String(parent.cid))) ? v : null;
+  }
+  function viaMap(nodes) {
+    var out = {};
+    walk(nodes, function (n, p) { var v = viaOf(n, p); if (v) out[n.id] = v; });
+    return out;
+  }
+  function viaWords(v) {
+    return [v.words, loopSignWords(v.sign), v.note].map(function (s) { return String(s || '').trim(); }).filter(Boolean)
+      .map(function (s) { return /[.!?…]["”’')]*$/.test(s) ? s : s + '.'; }).join(' ');
+  }
+  function setVia(nodes, id, fields) {
+    var hit = find(nodes, id); if (!hit || !hit.parent) return nodes;
+    return setFields(nodes, id, { via: fields ? Object.assign({ words: '', sign: '', note: '' }, viaOf(hit.node, hit.parent) || {}, fields, { from: hit.parent.id }) : undefined });
+  }
+
+  function addLoop(nodes, id, toId) {
+    var hit = find(nodes, id), to = find(nodes, toId);
+    if (!hit || !to || id === toId) return { tree: nodes, id: null };
+    var l = { id: uid(), to: toId, was: plain(to.node.text).trim(), words: '', sign: '', name: '', kind: '' };
+    return { tree: setFields(nodes, id, { loops: (hit.node.loops || []).concat([l]) }), id: l.id };
+  }
+  function setLoop(nodes, id, loopId, fields) {
+    var hit = find(nodes, id); if (!hit) return nodes;
+    if (fields.to !== undefined) { var to = find(nodes, fields.to); if (!to || fields.to === id) return nodes; fields = Object.assign({}, fields, { was: plain(to.node.text).trim() }); }
+    return setFields(nodes, id, { loops: (hit.node.loops || []).map(function (l) { return l.id === loopId ? Object.assign({}, l, fields) : l; }) });
+  }
+  function removeLoop(nodes, id, loopId) {
+    var hit = find(nodes, id); if (!hit) return nodes;
+    return setFields(nodes, id, { loops: (hit.node.loops || []).filter(function (l) { return l.id !== loopId; }) });
+  }
+  // Two lines become one: the joined line keeps both lines' notes, and notes that led to the one that went lead to it.
+  function joinLoops(t, gone, stays) {
+    if (gone.loops && gone.loops.length) stays.loops = (stays.loops || []).concat(gone.loops);
+    walk(t, function (n) { (n.loops || []).forEach(function (l) { if (String(l.to) === String(gone.id)) l.to = stays.id; }); });
+    if (stays.loops) stays.loops = stays.loops.filter(function (l) { return String(l.to) !== String(stays.id); });
+  }
+
+  // For exports that know only comments: each loop note added to its line's comment as words.
+  // whole: the full outline, when only part of it is going out.
+  function loopsAsComments(nodes, whole) {
+    var map = loopMap(whole || nodes), vias = viaMap(whole || nodes);
+    if (!map.count && !Object.keys(vias).length) return nodes;
+    var t = copy(nodes);
+    walk(t, function (n) {
+      var list = map.from[n.id] || [], via = vias[n.id] ? viaWords(vias[n.id]) : '';
+      delete n.loops; delete n.via;
+      if (!list.length && !via) return;
+      n.comment = [via ? '↓ ' + via : '', String(n.comment || '').trim()].concat(list.map(loopSentence)).filter(Boolean).join('\n');
+    });
+    return t;
+  }
+
+  // The loop notes as arrows on the tree chart. Each one goes round the outside, on the nearer
+  // side, so it does not run through the boxes. Returns how many could not be drawn.
+  function drawLoops(nodes, loops, shown, drawnFrom, edges, size) {
+    var groups = {}, order = [], left = 0, keys = sameLineKeys(nodes), out = { L: 0, R: 0 };
+    drawnFrom.forEach(function (id) {
+      loops.from[id].forEach(function (l) { if (!groups[l.note.id]) { groups[l.note.id] = []; order.push(l.note.id); } groups[l.note.id].push({ from: id, l: l }); });
+    });
+    var known = {};
+    Object.keys(loops.from).forEach(function (id) { loops.from[id].forEach(function (l) { known[l.note.id] = true; }); });
+    left = Object.keys(known).filter(function (k) { return !groups[k]; }).length;
+    order.forEach(function (k) {
+      // Clones share a note: one arrow is enough. Take the copy that stands under the line it leads
+      // back to, and if the very line is not in the drawing, a clone of it that is.
+      var best = null;
+      groups[k].forEach(function (g) {
+        if (!g.l.target) return;
+        var up = find(nodes, g.from).ancestors.filter(function (a) { return keys[a.id] === keys[g.l.target.id] || (a.cid != null && String(a.cid) === String(g.l.note.to)); })[0];
+        var to = up && shown[up.id] ? up.id : shown[g.l.target.id] ? g.l.target.id
+          : Object.keys(shown).filter(function (id) { return keys[id] !== undefined && keys[id] === keys[g.l.target.id]; })[0];
+        if (to != null && (!best || (up && !best.up))) best = { from: g.from, to: to, up: !!up, l: g.l };
+      });
+      if (!best) { left++; return; }
+      var a = shown[best.from], b = shown[best.to], l = best.l, mid = (a.x + b.x) / 2;
+      var min = -size.W / 2, max = (Math.max(1, size.slots) - 1) * (size.W + size.GAP) + size.W / 2;
+      var side = mid * 2 < min + max ? 'L' : 'R', step = 90 + 80 * out[side]++;
+      var pass = side === 'L' ? min - step : max + step;            // where the middle of the arrow goes
+      var words = String(l.note.words || '').trim();
+      edges.push({
+        id: 'loop' + edges.length, type: l.isLoop ? 'lg_loop' : 'lg_also', src: String(best.from), tgt: String(best.to),
+        label: words || (l.isLoop ? 'leads back to' : 'also leads to'), polarity: /^[-+?]$/.test(l.note.sign) ? l.note.sign : 'none',
+        color: l.isLoop ? '#b45309' : '#0f766e', width: 2.5, dash: 'solid', fontSize: 12, fontColor: '#000000',
+        curved: true, cpxUser: Math.round(2 * pass - mid), cpyUser: Math.round((a.y + b.y) / 2), note: loopSentence(l), props: {}
+      });
+    });
+    return left;
+  }
+
+  // ── From the Graph Tool: a drawing read as an outline ────────────────────
+  //
+  // graphInfo(g) says what is in the drawing, for the person to choose how to read it.
+  // fromGraph(g, { start }) makes the lines. Each box is one line. Following the arrows from the
+  // starting box, a box goes under the one that leads to it, and that arrow's words go on the
+  // line (via). An arrow to a box that already has its line becomes a loop note. Going all the
+  // way down before going across means every loop is closed by an arrow back up to a line above.
+  // A drawing with boxes inside boxes (Parts), or one MORE drew itself, keeps its own levels.
+  function readGraph(g) {
+    var boxes = {}, list = [], arrows = [], lost = { boxes: 0, arrows: 0 };
+    (g.nodes || []).forEach(function (n) {
+      if (!n || n.id == null || boxes[n.id]) { lost.boxes++; return; }
+      boxes[n.id] = n; list.push(n);
+    });
+    (g.edges || []).forEach(function (e, i) {
+      if (!e || !boxes[e.src] || !boxes[e.tgt]) { lost.arrows++; return; }
+      arrows.push({ e: e, i: i, src: String(e.src), tgt: String(e.tgt) });
+    });
+    var fromMore = !!(boxes.__title && boxes.__title.type === 'lg_title');
+    var up = {};      // the level the drawing itself gives: box -> { of, arrow }
+    if (fromMore) arrows.forEach(function (a) { if ((a.e.type === 'lg_under' || a.e.type === 'lg_leads') && !up[a.tgt]) { up[a.tgt] = { of: a.src, a: a }; a.level = true; } });
+    else list.forEach(function (n) { if (n.parent != null && String(n.parent) !== String(n.id) && boxes[n.parent]) up[n.id] = { of: String(n.parent), a: null }; });
+    // a chain that comes back to itself is broken where it was found
+    Object.keys(up).forEach(function (id) {
+      var c = up[id].of, k = 0;
+      while (c && k++ < 5000) { if (c === id) { if (up[id].a) up[id].a.level = false; delete up[id]; break; } c = up[c] && up[c].of; }
+    });
+    return { boxes: boxes, list: list, arrows: arrows, lost: lost, up: up, levels: Object.keys(up).length > 0, fromMore: fromMore };
+  }
+  var byPlace = function (a, b) { return (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0); };
+  function boxWords(n) {
+    var s = String((n.props && n.props.allWords) || n.label || '').replace(/\s*\n\s*/g, ' ').trim();
+    if (n.type === 'lg_clone') s = s.replace(/^⚡ /, '');
+    return s;
+  }
+  // The boxes to start from: first the one that leads to the most others (then the larger, then
+  // the higher), then the same again among those not reached yet.
+  function startOrder(r, first) {
+    var next = {}, seen = {}, order = [];
+    r.arrows.forEach(function (a) { (next[a.src] = next[a.src] || []).push(a.tgt); });
+    var reach = function (id, into) { var todo = [id], n = 0; while (todo.length) { var k = todo.pop(); if (into[k]) continue; into[k] = true; n++; todo = todo.concat(next[k] || []); } return n; };
+    if (first != null && r.boxes[first]) { order.push(String(first)); reach(String(first), seen); }
+    var ranked = r.list.map(function (n) { return { n: n, id: String(n.id), far: reach(String(n.id), {}), size: (n.w || 0) * (n.h || 0) }; })
+      .sort(function (a, b) { return b.far - a.far || b.size - a.size || byPlace(a.n, b.n); });
+    ranked.forEach(function (x) { if (!seen[x.id]) { order.push(x.id); reach(x.id, seen); } });
+    return order;
+  }
+  function graphInfo(g) {
+    var r = readGraph(g), order = r.levels ? [] : startOrder(r, null);
+    return {
+      title: String(g.modelName || '').replace(/\s+/g, ' ').trim(), boxes: r.list.length - (r.fromMore ? 1 : 0), arrows: r.arrows.length,
+      loops: Object.keys(g.cldLoopNames || {}).length, levels: r.levels, fromMore: r.fromMore, start: order[0] || null,
+      starts: r.list.slice().sort(byPlace).map(function (n) { return { id: String(n.id), words: boxWords(n) || '(blank)' }; })
+    };
+  }
+
+  function fromGraph(g, opts) {
+    opts = opts || {};
+    var r = readGraph(g), lines = {}, tops = [], seen = {}, back = [];
+    var sign = function (e) { return /^[-+?]$/.test(e.polarity) ? e.polarity : ''; };
+    var words = function (e) { return String(e.label || '').replace(/\s*\n\s*/g, ' ').trim(); };
+    var noteOf = function (e) { return String(e.note || '').trim(); };
+    r.list.forEach(function (n) {
+      var text = boxWords(n), box = null, st = { status: null, words: text };
+      if (r.fromMore) {
+        var m = /^([☐☑])\s*/.exec(text); if (m) { box = m[1] === '☑' ? 'done' : 'open'; text = text.slice(m[0].length); }
+        st = readStatus(text);
+      }
+      var o = blank(escapeHtml(st.words)); o.id = String(n.id);
+      o.comment = String(n.note || '').trim();
+      if (r.fromMore) o.comment = o.comment.replace(/\n?A clone: changes to it show in every copy\.$/, '');
+      if (box) o.check = box;
+      if (st.status) o.status = st.status;
+      lines[o.id] = o;
+    });
+    var under = function (id, of, a) {
+      lines[of].children.push(lines[id]);
+      if (a && a.e.type !== 'lg_under') lines[id].via = { from: of, words: words(a.e), sign: sign(a.e), note: noteOf(a.e) };
+    };
+    if (r.levels || r.fromMore) {
+      r.list.slice().sort(byPlace).forEach(function (n) {
+        var id = String(n.id), u = r.up[id];
+        if (r.fromMore && id === '__title') return;
+        if (u && !(r.fromMore && u.of === '__title')) under(id, u.of, u.a); else tops.push(lines[id]);
+      });
+      r.arrows.forEach(function (a) { if (!a.level) back.push(a); });
+    } else {
+      var out = {};
+      r.arrows.forEach(function (a) { (out[a.src] = out[a.src] || []).push(a); });
+      Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return byPlace(r.boxes[a.tgt], r.boxes[b.tgt]) || a.i - b.i; }); });
+      startOrder(r, opts.start).forEach(function (s) {
+        if (seen[s]) return;
+        seen[s] = true; tops.push(lines[s]);
+        var stack = [{ id: s, k: 0 }];
+        while (stack.length) {
+          var at = stack[stack.length - 1], a = (out[at.id] || [])[at.k++];
+          if (!a) { stack.pop(); continue; }
+          if (seen[a.tgt]) { back.push(a); continue; }
+          seen[a.tgt] = true; under(a.tgt, at.id, a); stack.push({ id: a.tgt, k: 0 });
+        }
+      });
+    }
+    // Boxes with no arrows at all come last, together.
+    if (!r.levels && !r.fromMore) {
+      var touched = {}; r.arrows.forEach(function (a) { touched[a.src] = touched[a.tgt] = true; });
+      var alone = tops.filter(function (n) { return !touched[n.id]; });
+      if (alone.length > 1 && alone.length < tops.length) {
+        tops = tops.filter(function (n) { return touched[n.id]; });
+        var box = blank('Not connected to anything in the drawing'); box.children = alone; tops.push(box);
+      }
+    }
+    // What is left: the arrows back up, or across.
+    var names = g.cldLoopNames || {}, parent = {}, viaSign = {};
+    walk(tops, function (n, p) { parent[n.id] = p ? p.id : null; viaSign[n.id] = viaOf(n, p) ? n.via.sign : ''; });
+    back.forEach(function (a) {
+      var l = { id: uid(), to: a.tgt, was: plain(lines[a.tgt].text), words: words(a.e), sign: sign(a.e), name: '', kind: '', note: noteOf(a.e) };
+      if (r.fromMore && a.e.type !== 'lg_under' && /^(↩|↪)/.test(l.note)) l.note = '';      // MORE wrote that note itself
+      if (r.fromMore && (l.words === 'leads back to' || l.words === 'also leads to')) l.words = '';
+      // Round the loop: from the line it leads to, down to this one. With every sign known, what it does is known.
+      var path = [], c = a.src, signs = [l.sign];
+      while (c != null && c !== a.tgt) { path.push(c); signs.push(viaSign[c]); c = parent[c]; }
+      if (c === a.tgt) {
+        path.push(c);
+        l.name = String(names[path.slice().sort().join(',')] || '');
+        if (signs.every(function (s) { return s === '+' || s === '-'; })) l.kind = signs.filter(function (s) { return s === '-'; }).length % 2 ? 'steady' : 'grows';
+      }
+      (lines[a.src].loops = lines[a.src].loops || []).push(l);
+    });
+    // The loops the drawing names, each with its way round: in the outline itself a loop is spread over several lines.
+    var named = Object.keys(names).filter(function (k) { return String(names[k] || '').trim(); });
+    var at = {}, count = 0; walk(tops, function (n) { at[n.id] = count++; });      // each loop starts at its first line in the outline
+    var loopLines = named.map(function (k) {
+      var n = blank(escapeHtml(String(names[k]).trim()));
+      var way = k.split(',').every(function (id) { return lines[id]; }) ? roundTrip(k.split(',').sort(function (a, b) { return at[a] - at[b]; }), r.arrows) : null;
+      n.notDrawn = true;
+      if (way) n.children = way.map(function (id) { var c = blank(lines[id].text); c.notDrawn = true; return c; });
+      else n.comment = 'The drawing names this loop, but its arrows no longer go all the way round.';
+      if (way) n.comment = 'The last line leads back to the first.';
+      return n;
+    });
+    if (loopLines.length) { var all = blank('Loops named in the drawing'); all.notDrawn = true; all.children = loopLines; tops.push(all); }
+    var about = String(g.modelNote || '').trim();
+    if (about && !r.fromMore) { var note = blank('About the drawing'); note.comment = about; note.notDrawn = true; tops.push(note); }
+    return { title: String(g.modelName || '').replace(/\s+/g, ' ').trim().replace(/ — tree chart$/, ''), outline: tops, boxes: Object.keys(lines).length - (r.fromMore ? 1 : 0), notes: back.length, lost: r.lost };
+  }
+  // The boxes of a loop in the order the arrows go round them, or null.
+  function roundTrip(ids, arrows) {
+    if (!ids.length) return null;
+    var inside = {}, next = {}, tries = 0;
+    ids.forEach(function (id) { inside[id] = true; });
+    arrows.forEach(function (a) { if (inside[a.src] && inside[a.tgt]) (next[a.src] = next[a.src] || []).push(a.tgt); });
+    var go = function (path, used) {
+      if (++tries > 20000) return null;
+      var last = path[path.length - 1], to = next[last] || [];
+      if (path.length === ids.length) return to.indexOf(path[0]) >= 0 ? path : null;
+      for (var i = 0; i < to.length; i++) {
+        if (used[to[i]]) continue;
+        used[to[i]] = true;
+        var found = go(path.concat([to[i]]), used);
+        if (found) return found;
+        used[to[i]] = false;
+      }
+      return null;
+    };
+    var used = {}; used[ids[0]] = true;
+    return go([ids[0]], used);
+  }
+  // New ids for lines being added to an outline that may already use the same ones.
+  function freshIds(list) {
+    var t = copy(list), now = {};
+    walk(t, function (x) { var was = String(x.id); x.id = uid(); now[was] = x.id; });
+    walk(t, function (x) {
+      (x.loops || []).forEach(function (l) { l.id = uid(); if (now[String(l.to)]) l.to = now[String(l.to)]; });
+      if (x.via && now[String(x.via.from)]) x.via.from = now[String(x.via.from)];
+    });
+    return t;
+  }
+
   // ── Send to Graph Tool: the outline drawn as a tree chart ───────────────
   //
   // Top line at the top, each line's sub-lines in a row below it. Closed lines keep
@@ -1548,6 +1914,7 @@
     var expanded = opts.expanded || null;
     var W = 170, H = 58, GAP = 26, ROW = 120;
     var out = [], edges = [], en = 0, slot = 0;
+    var loops = loopMap(opts.whole || nodes), vias = viaMap(opts.whole || nodes), shown = {}, drawnFrom = [];
     var label = function (n) {
       var s = n.type === 'image' ? '[picture] ' + (n.alt || '') : plain(n.text).trim();
       if (!s) s = '(blank)';
@@ -1559,6 +1926,8 @@
       var xs = [];
       kids.forEach(function (k) { xs.push(place(k, depth + 1, n.id)); });
       var x = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : (slot++) * (W + GAP);
+      shown[n.id] = { x: x, y: (depth + 1) * ROW, node: n };
+      if (loops.from[n.id]) drawnFrom.push(n.id);
       var isClone = n.cloneId != null;
       out.push({
         id: String(n.id), type: isClone ? 'lg_clone' : 'lg_line', label: (isClone ? '⚡ ' : '') + label(n),
@@ -1566,25 +1935,34 @@
         color: n.mark ? '#fef3c7' : '#ffffff', fontColor: '#000000', borderColor: isClone ? '#7c3aed' : '#475569',
         borderWidth: 2, borderDash: isClone ? 'dashed' : 'solid', fontSize: 12, icon: '',
         note: (n.comment || '') + (isClone ? (n.comment ? '\n' : '') + 'A clone: changes to it show in every copy.' : ''),
-        props: { outlineId: String(n.id), level: depth + 1 }
+        props: Object.assign({ outlineId: String(n.id), level: depth + 1 }, plain(n.text).trim().length > 80 ? { allWords: plain(n.text).trim() } : {})
       });
-      if (parentId != null) edges.push({ id: 'e' + (++en), type: 'lg_under', src: String(parentId), tgt: String(n.id), label: '', polarity: 'none', color: '#64748b', width: 1.5, dash: 'solid', fontSize: 10, fontColor: '#000000', curved: false, note: '', props: {} });
+      var v = parentId != null ? vias[n.id] : null;
+      if (v) edges.push({ id: 'e' + (++en), type: 'lg_leads', src: String(parentId), tgt: String(n.id), label: String(v.words || '').trim(), polarity: /^[-+?]$/.test(v.sign) ? v.sign : 'none', color: '#1d4ed8', width: 2, dash: 'solid', fontSize: 12, fontColor: '#000000', curved: false, note: String(v.note || ''), props: {} });
+      else if (parentId != null) edges.push({ id: 'e' + (++en), type: 'lg_under', src: String(parentId), tgt: String(n.id), label: '', polarity: 'none', color: '#64748b', width: 1.5, dash: 'solid', fontSize: 10, fontColor: '#000000', curved: false, note: '', props: {} });
       return x;
     };
     var top = { id: '__title', text: escapeHtml(title || 'Outline'), children: nodes };
+    // the list of loops and the drawing's own note, brought in from a drawing, are not boxes in it
+    nodes = nodes.filter(function (n) { return !n.notDrawn; });
     // the title is the root box of the chart
     var xs = nodes.map(function (n) { return place(n, 1, '__title'); });
     var rx = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : 0;
     out.push({ id: '__title', type: 'lg_title', label: plain(top.text), x: Math.round(rx), y: ROW, w: W + 40, h: H + 6, shape: 'rect', color: '#fff7ed', fontColor: '#000000', borderColor: '#c2410c', borderWidth: 3, borderDash: 'solid', fontSize: 14, icon: '', note: 'The outline this tree chart was drawn from.', props: {} });
+    var left = drawLoops(nodes, loops, shown, drawnFrom, edges, { W: W, slots: slot, GAP: GAP });
     var legend = [
       { id: 'lg_title', kind: 'node', label: 'The outline', icon: '', color: '#fff7ed', borderColor: '#c2410c', borderWidth: 3 },
       { id: 'lg_line', kind: 'node', label: 'A line of the outline', icon: '', color: '#ffffff', borderColor: '#475569', borderWidth: 2 },
       { id: 'lg_clone', kind: 'node', label: 'A clone (⚡): the same line in more than one place', icon: '', color: '#ffffff', borderColor: '#7c3aed', borderWidth: 2 },
-      { id: 'lg_under', kind: 'edge', label: 'has under it', color: '#64748b', width: 1.5, dash: 'solid' }
+      { id: 'lg_under', kind: 'edge', label: 'has under it', color: '#64748b', width: 1.5, dash: 'solid' },
+      { id: 'lg_leads', kind: 'edge', label: 'leads to', color: '#1d4ed8', width: 2, dash: 'solid' },
+      { id: 'lg_loop', kind: 'edge', label: 'leads back to (makes a loop)', color: '#b45309', width: 2.5, dash: 'solid' },
+      { id: 'lg_also', kind: 'edge', label: 'also leads to', color: '#0f766e', width: 2.5, dash: 'solid' }
     ];
     return {
       version: '1.0', mode: 'select', modelName: plain(title || 'Outline') + ' — tree chart',
-      modelNote: 'Drawn from MORE Outliner. Each line points to the lines under it. Lines closed in the outline were left out.' + (opts.hoisted ? ' Only the hoisted branch is drawn.' : ''),
+      modelNote: 'Drawn from MORE Outliner. Each line points to the lines under it. Lines closed in the outline were left out.' + (opts.hoisted ? ' Only the hoisted branch is drawn.' : '') +
+        (left ? ' ' + left + ' loop note' + (left === 1 ? ' is' : 's are') + ' not drawn, because a line at one end is closed or not part of this drawing.' : ''),
       canvasBg: '#ffffff', legendVisible: true, nodes: out, edges: edges,
       legendEntries: legend.filter(function (r) { return out.some(function (n) { return n.type === r.id; }) || edges.some(function (e) { return e.type === r.id; }); })
     };
@@ -1812,6 +2190,16 @@
       if (n.wiki && n.wiki.notes && n.comment === n.wiki.noteMade) { n.wiki.notes.forEach(function (x) { push('markdown', x.src, x.id); }); return; }
       c.split(/\n\s*\n/).forEach(function (para) { push('markdown', '> ' + para.trim().replace(/\n/g, '\n> ')); });
     };
+    // A list goes out as one item, so the notes on its lines follow it. For a line deeper in
+    // the list the note says which line it is about.
+    var listNotes = function (n) {
+      notes(n);
+      walk(n.children || [], function (c) {
+        if (!String(c.comment || '').trim()) return;
+        if (c.wiki && c.wiki.notes && c.comment === c.wiki.noteMade) { notes(c); return; }
+        notes({ comment: 'About “' + plain(c.text).trim() + '”: ' + String(c.comment).trim() });
+      });
+    };
     // Lines under n, with n's notes where they stood among them (offset: lines already written).
     var under = function (n, kids, level, offset) {
       var w = n.wiki || {}, at = w.notes && n.comment === w.noteMade ? Math.max(0, (w.notesAt || 0) - (offset || 0)) : 0;
@@ -1838,7 +2226,7 @@
           var group = list.slice(i, j + 1);
           if (listSig(n, group) === w.sig) push('markdown', w.src, w.id);
           else push('markdown', listText(group, 0).join('\n'), w.id);
-          group.forEach(notes);
+          group.forEach(listNotes);
           i = j;
           continue;
         }
@@ -1846,7 +2234,7 @@
           var k2 = i;
           while (k2 + 1 < list.length && list[k2 + 1].wiki && list[k2 + 1].wiki.as === 'list' && !list[k2 + 1].wiki.first) k2++;
           push('markdown', listText(list.slice(i, k2 + 1), 0).join('\n'));
-          list.slice(i, k2 + 1).forEach(notes);
+          list.slice(i, k2 + 1).forEach(listNotes);
           i = k2;
           continue;
         }
@@ -1930,7 +2318,10 @@
     lineLabels: lineLabels, withLabel: withLabel, labelAt: labelAt, clearLineLabels: clearLineLabels,
     marker: marker, toRoman: toRoman, scoped: scoped,
     fromIndentedText: fromIndentedText, toIndentedText: toIndentedText, fromOPML: fromOPML, toOPML: toOPML,
-    toGraph: toGraph,
+    toGraph: toGraph, fromGraph: fromGraph, graphInfo: graphInfo, freshIds: freshIds,
+    viaOf: viaOf, viaMap: viaMap, viaWords: viaWords, setVia: setVia,
+    loopMap: loopMap, loopTarget: loopTarget, loopLead: loopLead, loopSignWords: loopSignWords, loopKindWords: loopKindWords, loopSentence: loopSentence,
+    addLoop: addLoop, setLoop: setLoop, removeLoop: removeLoop, loopsAsComments: loopsAsComments,
     fromFedWikiPage: fromFedWikiPage, toFedWikiPage: toFedWikiPage, wikiSlug: wikiSlug,
     wikiInlineToHtml: wikiInlineToHtml, htmlToWikiInline: htmlToWikiInline
   };
@@ -2209,6 +2600,48 @@
                 title={title} aria-label={word} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>{s.sign}</button>;
         }
 
+        // One loop note under its line: what it leads to (click to go there), then the rest in words.
+        function LoopRow({ node, item, x }) {
+            const l = item.note, editing = x.loopOpen === l.id;
+            const set = (fields) => x.onLoop(node.id, l.id, fields);
+            if (editing) {
+                const { above, other } = x.loopChoices(node.id);
+                const opt = (c) => <option key={c.id} value={String(c.id)}>{'\u00a0\u00a0'.repeat(c.depth) + c.words}</option>;
+                return (
+                    <div className="loop-form" onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && e.target.tagName === 'INPUT')) { e.preventDefault(); x.onLoopOpen(null); } }}>
+                        <label>This line leads to
+                            <select autoFocus value={item.target ? String(item.target.id) : ''} onChange={(e) => set({ to: x.idFrom(e.target.value) })}>
+                                {!item.target && <option value="" disabled>Choose a line…</option>}
+                                {above.length > 0 && <optgroup label="Lines above it (this makes a loop)">{above.map(opt)}</optgroup>}
+                                <optgroup label="Other lines">{other.map(opt)}</optgroup>
+                            </select>
+                        </label>
+                        <label>How it leads there, as a sentence
+                            <input value={l.words || ''} placeholder="Asking for help brings neighbors together" onChange={(e) => set({ words: e.target.value })} />
+                        </label>
+                        <label>More of this line means
+                            <select value={l.sign || ''} onChange={(e) => set({ sign: e.target.value })}><option value="">Not said</option><option value="+">More of the line it leads to</option><option value="-">Less of the line it leads to</option><option value="?">Not yet known</option></select>
+                        </label>
+                        {item.isLoop && <label>Name of the loop
+                            <input value={l.name || ''} onChange={(e) => set({ name: e.target.value })} />
+                        </label>}
+                        {item.isLoop && <label>What the loop does
+                            <select value={l.kind || ''} onChange={(e) => set({ kind: e.target.value })}><option value="">Not said</option><option value="grows">It grows on itself</option><option value="steady">It holds itself steady</option></select>
+                        </label>}
+                        <div><button className="btn btn-small" onClick={() => x.onLoopOpen(null)}>Done</button> <button className="btn btn-small" onClick={() => { x.onLoopOpen(null); x.onLoopRemove(node.id, l.id); }}>Remove</button></div>
+                    </div>
+                );
+            }
+            const more = [l.words, C.loopSignWords(l.sign), C.loopKindWords(item), l.note].map(s => String(s || '').trim()).filter(Boolean).map(s => /[.!?…]["”’')]*$/.test(s) ? s : s + '.').join(' ');
+            return (
+                <div className={`loop-row${item.isLoop ? '' : ' across'}`}>
+                    <button className="loop-go" disabled={!item.target} onClick={() => x.run('goTo', [item.target.id])} title={item.target ? 'Go to that line' : ''}>{C.loopLead(item)} “{item.words}”{item.target ? '' : ' (that line has been deleted)'}</button>
+                    {more && <span className="loop-more">{more}</span>}
+                    <button className="loop-small" onClick={() => x.onLoopOpen(l.id)} title="Change this loop note">✎ Change</button>
+                </div>
+            );
+        }
+
         function OutlineNode({ node, depth, index, siblingCount, parentLabel, x }) {
             const editorRef = useRef(null);
             const nodeRef = useRef(null);
@@ -2219,6 +2652,8 @@
             const rule = x.rules[node.id];
             const counts = x.checkCounts[node.id];
             const stCounts = x.statusCounts[node.id];
+            const via = x.vias[node.id];
+            const loopsFrom = x.loops.from[node.id], loopsInto = (x.loops.into[node.id] || []).filter(l => l.isLoop);
             const own = x.labels[node.id] || { style: 'default', text: '', depth };
             const lineStyle = own.style, nodeNumber = own.text;
             const lineSize = rule && rule.size && SIZES[rule.size] ? SIZES[rule.size] : undefined;   // a rule's size, for the label and comment too
@@ -2338,6 +2773,18 @@
                                 </div>
                             ) : (
                                 <>
+                                {via && x.viaOpen === node.id && (
+                                    <div className="loop-form via" onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && e.target.tagName === 'INPUT')) { e.preventDefault(); x.onViaOpen(null); } }}>
+                                        <label>How the line above leads to this one
+                                            <input autoFocus value={via.words || ''} onChange={(e) => x.onVia(node.id, { words: e.target.value })} />
+                                        </label>
+                                        <label>More of the line above means
+                                            <select value={via.sign || ''} onChange={(e) => x.onVia(node.id, { sign: e.target.value })}><option value="">Not said</option><option value="+">More of this one</option><option value="-">Less of this one</option><option value="?">Not yet known</option></select>
+                                        </label>
+                                        <div><button className="btn btn-small" onClick={() => x.onViaOpen(null)}>Done</button> <button className="btn btn-small" onClick={() => { x.onViaOpen(null); x.onVia(node.id, null); }}>Remove</button></div>
+                                    </div>
+                                )}
+                                {via && x.viaOpen !== node.id && C.viaWords(via) && <div className="via-row" title="How the line above leads to this one. Click to change it." onClick={() => x.onViaOpen(node.id)}>↓ {C.viaWords(via)}</div>}
                                 <div className="node-text-container">
                                     {node.check && <input type="checkbox" className="check-box" style={{fontSize: lineSize}} tabIndex={-1} checked={node.check === 'done'} aria-label={C.plain(node.text) || 'blank line'} title="Click to check or uncheck (⌥X)" onMouseDown={(e) => e.preventDefault()} onChange={() => x.onCheck(node.id)} />}
                                     {C.statusOf(node.status) && <StatusDot status={node.status} word={x.statusWord(node.status)} inLine size={lineSize ? `calc(${lineSize} * 0.8)` : undefined} title={`${x.statusWord(node.status)}. Click for the next status (⌥S).`} onClick={() => x.run('status', [node.id])} />}
@@ -2361,7 +2808,9 @@
                                     />
                                     {stCounts && <span className="status-counts">{C.STATUSES.filter(s => stCounts[s.id]).map(s => <span key={s.id} className="status-count" style={{ color: s.text }} title={`${stCounts[s.id]} under this line: ${x.statusWord(s.id)}`}>{s.sign} {stCounts[s.id]}</span>)}</span>}
                                     {counts && <span className={`check-count${counts.done === counts.total ? ' all' : ''}`} title="Boxes checked under this line">{counts.done} of {counts.total}</span>}
+                                    {loopsInto.length > 0 && <button className="loop-into" onClick={() => x.run('goTo', [loopsInto[0].id])} title={`${loopsInto.map(l => `“${l.words}”`).join(' and ')} ${loopsInto.length === 1 ? 'leads' : 'lead'} back here. Click to go to ${loopsInto.length === 1 ? 'it' : 'the first'}.`}>↻ {loopsInto.length === 1 ? 'loop' : loopsInto.length + ' loops'}</button>}
                                 </div>
+                                {loopsFrom && loopsFrom.map(item => <LoopRow key={item.note.id} node={node} item={item} x={x} />)}
                                 {commentShown && (
                                     commentEditing ? (
                                         <textarea
@@ -2395,6 +2844,8 @@
                                     {(!node.comment || node.comment === '') && <button className="action-btn" onClick={() => x.run('comment', [node.id])}>+ Comment</button>}
                                     {node.comment && node.comment !== '' && <button className="action-btn" onClick={() => x.run('commentToggle', [node.id])}>{node.commentHidden ? 'Show Comment' : 'Hide Comment'}</button>}
                                     {node.comment && node.comment !== '' && <button className="action-btn" onClick={() => x.onComment(node.id, '')}>− Comment</button>}
+                                    <button className="action-btn" onClick={() => x.run('loop', [node.id])} title="Say which other line this one leads to, such as a line above it (⌥L)">↩ Loop note</button>
+                                    {depth > 0 && <button className="action-btn" onClick={() => x.run('via', [node.id])} title="Say how the line above leads to this one">↓ Arrow words</button>}
                                     <button className="action-btn clone-btn" onClick={() => x.run('clone', [node.id])}>⚡ Clone</button>
                                     {isClone && <button className="action-btn" onClick={() => x.run('unclone', [node.id])} title="Keep these words and lines here, but stop following the other copies">Unclone</button>}
                                     <button className="action-btn" onClick={() => x.run('mark', [node.id])}>{node.mark ? 'Unmark' : 'Mark'}</button>
@@ -2456,7 +2907,8 @@
         // A file double-clicked in Finder (RCN Opener, ?open=) keeps its own place in the browser, so it
         // never writes over the outline you were working on, or over another opened file.
         const OPENED = SNAP ? null : new URLSearchParams(location.search).get('open');
-        const LS_KEY = SNAP ? 'rcn-outliner-snapshot-' + SNAP.snapshotId : OPENED ? 'rcn-outliner-file-' + OPENED : 'rcn-outliner';
+        const FROM_GRAPH = SNAP ? null : new URLSearchParams(location.search).get('graph');
+        const LS_KEY = SNAP ? 'rcn-outliner-snapshot-' + SNAP.snapshotId : OPENED ? 'rcn-outliner-file-' + OPENED : FROM_GRAPH ? 'rcn-outliner-graph-' + FROM_GRAPH : 'rcn-outliner';
         const LIB_KEY = 'rcn-outliner-rule-library';
 
         const migrateText = (text) => {
@@ -2539,6 +2991,9 @@
                 return () => window.removeEventListener('keydown', onKey);
             }, []);
             const [commentFull, setCommentFull] = useState(null);
+            const [loopOpen, setLoopOpen] = useState(null);   // the loop note being changed
+            const [viaOpen, setViaOpen] = useState(null);     // the line whose arrow words are being changed
+            const [graphIn, setGraphIn] = useState(null);     // a Graph Tool drawing waiting to be read: { g, info, start }
             const [newComment, setNewComment] = useState(null);   // the line whose new, still empty comment is open
             const [notice, setNotice] = useState('');
             const noticeTimer = useRef(null);
@@ -2636,6 +3091,17 @@
                 else focusReq.current = { select: true };
             };
 
+            // The lines a loop note could lead to: those above the line first, then the rest.
+            const loopChoices = (id) => {
+                const h = C.find(outline, id), up = new Set(h ? h.ancestors.map(a => a.id) : []), above = [], other = [];
+                C.walk(outline, (n, p, i, depth) => {
+                    if (n.id === id) return;
+                    const words = C.plain(n.text).trim() || (n.type === 'image' ? '[picture]' : '(blank)');
+                    (up.has(n.id) ? above : other).push({ id: n.id, depth, words: words.length > 80 ? words.slice(0, 78) + '…' : words });
+                });
+                return { above, other };
+            };
+
             const run = (cmd, ids, arg) => {
                 const list = targets(ids);
                 const first = list[0];
@@ -2667,8 +3133,25 @@
                         break;
                     }
                     case 'unclone': commit(C.unclone(outline, list)); break;
+                    // A loop note starts out leading to the line at the top of this branch; the form is open to change it.
+                    case 'loop': {
+                        const n = C.find(outline, first);
+                        if (!n) { say('Click into a line first.'); break; }
+                        const c = loopChoices(first), to = c.above[0] || c.other[0];
+                        if (!to) { say('A loop note needs another line to lead to.'); break; }
+                        const r = C.addLoop(outline, first, to.id);
+                        commit(r.tree); setLoopOpen(r.id);
+                        break;
+                    }
+                    case 'via': {
+                        const n = C.find(outline, first);
+                        if (!n || !n.parent) { say('This line has no line above it to lead from.'); break; }
+                        if (!C.viaOf(n.node, n.parent)) commit(C.setVia(outline, first, {}));
+                        setViaOpen(first); break;
+                    }
+                    case 'goTo':
                     case 'nextClone': {
-                        const n = C.nextClone(outline, first);
+                        const n = cmd === 'goTo' ? first : C.nextClone(outline, first);
                         if (!n) { say('This line is not a clone.'); break; }
                         const h = C.find(outline, n);
                         setFilter(null);
@@ -2741,7 +3224,7 @@
                 const code = e.code;
                 const digit = /^Digit(\d)$/.exec(code);
                 if (digit) { setExpanded(C.expandToLevel(visibleOutline, +digit[1])); return true; }
-                const map = { KeyP: 'promote', KeyF: 'fold', KeyC: 'commentToggle', KeyM: 'mark', KeyX: 'check', KeyB: 'box', KeyS: 'status', KeyK: 'clone', KeyJ: 'nextClone', Period: 'toggle', KeyU: 'unclone' };
+                const map = { KeyP: 'promote', KeyF: 'fold', KeyC: 'commentToggle', KeyM: 'mark', KeyX: 'check', KeyB: 'box', KeyS: 'status', KeyK: 'clone', KeyJ: 'nextClone', Period: 'toggle', KeyU: 'unclone', KeyL: 'loop' };
                 if (code === 'KeyH') { if (e.shiftKey) setHoistPath(hoistPath.slice(0, -1)); else run('hoist', ids); return true; }
                 if (code === 'KeyG') { setPanel('gather'); return true; }
                 if (map[code]) { run(map[code], ids); return true; }
@@ -3025,6 +3508,7 @@
                     const prune = (list) => list.filter(n => !filter.hidden.has(n.id)).map(n => ({ ...n, children: prune(n.children || []) }));
                     t = prune(t);
                 }
+                t = C.loopsAsComments(t, outline);   // print, Markdown, wiki and OPML know comments, not loop notes
                 if (!o.comments) { t = C.copy(t); C.walk(t, n => { n.comment = ''; }); }
                 else if (o.commentFrom > 1 || o.commentTo) {
                     // Comments only on the levels asked for (level 1 = the top lines of the outline), as MORE's Print Options did.
@@ -3255,7 +3739,7 @@ ${body}
             const exportToFedWiki = () => download(`${slugOf(exportTitle())}.json`, JSON.stringify(buildFedWikiPage(exportTree(), null, C.plain(exportTitle())), null, 2), 'application/json');
 
             const sendToWiki = () => {
-                const page = buildFedWikiPage(outline, expanded, C.plain(title));
+                const page = buildFedWikiPage(C.loopsAsComments(outline), expanded, C.plain(title));
                 if (window.opener) { window.opener.postMessage({ toolType: 'rcn-outliner', action: 'showResult', page }, '*'); window.opener.focus(); }
                 else say('Not opened from a wiki page. Use Export / Print → FedWiki to download instead.');
             };
@@ -3268,7 +3752,7 @@ ${body}
             // The outline (or the hoisted branch) as a tree chart in the Graph Tool.
             const sendToGraphTool = () => {
                 const nodes = hoistedNode ? [hoistedNode] : outline;
-                const g = C.toGraph(nodes, C.plain(title), { expanded, hoisted: !!hoistedNode });
+                const g = C.toGraph(nodes, C.plain(title), { expanded, hoisted: !!hoistedNode, whole: outline });
                 const url = 'graph-tool-v22.html#graph=' + btoa(unescape(encodeURIComponent(JSON.stringify(g))));
                 window.open(url, '_blank');
             };
@@ -3363,6 +3847,7 @@ ${body}
                         try {
                             const data = JSON.parse(event.target.result);
                             if (Array.isArray(data.story)) { const r = C.fromFedWikiPage(data); commit(r.outline); setExpanded({}); setHoistPath([]); setSelected([]); setTitle(r.title || title); say('Wiki page brought in as an outline. Undo brings back what was here.'); }
+                            else if (Array.isArray(data.nodes) && !data.outline) openGraph(data);
                             else { applyLoaded(data); say('Outline loaded.'); }
                         }
                         catch (error) { say('Could not read that file: ' + error.message); }
@@ -3371,6 +3856,32 @@ ${body}
                 };
                 input.click();
             };
+            // A Graph Tool drawing: a panel says what is in it and asks where to start, then the lines come in.
+            const openGraph = (g, start, how) => {
+                const info = C.graphInfo(g);
+                if (!info.boxes) { say('There are no boxes in that drawing.'); return; }
+                setGraphIn({ g, info, start: start && info.starts.some(s => s.id === String(start)) ? String(start) : info.start });
+                if (how) setImportOpts(o => ({ ...o, how }));
+                setPanel('graph');
+            };
+            const readGraphIn = () => {
+                const got = C.fromGraph(graphIn.g, { start: graphIn.start });
+                if (importOpts.how === 'replace') { commit(got.outline); setExpanded({}); setHoistPath([]); setSelected([]); if (got.title) setTitle(got.title); }
+                else commit(outline.concat(C.freshIds(got.outline)));
+                setPanel(null); setGraphIn(null); if (!showComments) setShowComments(true);
+                const lost = got.lost.arrows + got.lost.boxes;
+                say(`${got.boxes} boxes brought in as lines. ${got.notes} arrow${got.notes === 1 ? '' : 's'} became loop notes.` + (lost ? ` ${lost} could not be read, because an arrow had no box at one end or two boxes had the same id.` : ''));
+            };
+            // Sent here by the Graph Tool (→ MORE). It has its own saved place, so your own outline is not touched.
+            useEffect(() => {
+                if (!FROM_GRAPH || location.hash.indexOf('#graph=') !== 0) return;
+                try {
+                    const sent = JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(7)))));
+                    history.replaceState(null, '', location.pathname + location.search);
+                    openGraph(sent.graph, sent.start, 'replace');
+                } catch (err) { say('Could not read the drawing: ' + err.message); }
+            }, []);
+
             // Bring in lines from OPML or indented text, at the end or in place of everything.
             const importLines = (lines, docTitle) => {
                 if (!lines.length) { say('Nothing to bring in.'); return; }
@@ -3389,6 +3900,7 @@ ${body}
                         if (/\.json$/i.test(file.name)) {
                             const data = JSON.parse(text);
                             if (Array.isArray(data.story)) { const r = C.fromFedWikiPage(data); importLines(r.outline, r.title); return; }
+                            if (Array.isArray(data.nodes) && !data.outline) { openGraph(data); return; }
                             applyLoaded(data); setPanel(null); say('Outline loaded.'); return;
                         }
                         if (/\.(opml|xml)$/i.test(file.name) || /^\s*<\?xml|<opml/i.test(text)) { const r = C.fromOPML(text); importLines(r.outline, r.title); return; }
@@ -3521,6 +4033,8 @@ ${body}
                 return () => document.removeEventListener('keydown', h);
             }, [presentationMode, slides.length]);
 
+            const loops = useMemo(() => C.loopMap(outline), [outline]);
+            const vias = useMemo(() => C.viaMap(outline), [outline]);
             const cloneGroupsMap = useMemo(() => C.cloneGroups(outline), [outline]);
             const selectedSet = useMemo(() => new Set(selected), [selected]);
             const marked = useMemo(() => C.markedIds(outline), [outline]);
@@ -3535,6 +4049,11 @@ ${body}
                 run, onText, onComment, onFields, onEditorKey, onEditorPaste, onPick,
                 onEditorFocus: (id) => { setCurrentId(id); if (selected.length) setSelected([]); },
                 onCommentFull: setCommentFull,
+                vias, viaOpen, onViaOpen: setViaOpen, onVia: (id, f) => commit(C.setVia(outline, id, f), f ? 'v' + id + Object.keys(f).join() : undefined),
+                loops, loopOpen, onLoopOpen: setLoopOpen, loopChoices,
+                idFrom: (s) => { let id = s; C.walk(outline, n => { if (String(n.id) === s) id = n.id; }); return id; },
+                onLoop: (id, loopId, fields) => commit(C.setLoop(outline, id, loopId, fields), 'l' + loopId + Object.keys(fields).join()),
+                onLoopRemove: (id, loopId) => commit(C.removeLoop(outline, id, loopId)),
                 newComment, onNewCommentDone: () => setNewComment(null),
                 onToggleExpand: (id) => filter ? say('Click Show all lines first.') : setExpanded({ ...expanded, [id]: expanded[id] === false }),
                 onDragStart: (id) => setDraggedNodeId(id),
@@ -3662,10 +4181,26 @@ ${body}
                         </div>
                     )}
 
+                    {panel === 'graph' && graphIn && (
+                        <div className="panel">
+                            <h3>Read a drawing as an outline</h3>
+                            <p><b>{graphIn.info.title || 'This drawing'}</b> has {graphIn.info.boxes} boxes and {graphIn.info.arrows} arrows{graphIn.info.loops ? `, with ${graphIn.info.loops} named loop${graphIn.info.loops === 1 ? '' : 's'}` : ''}.</p>
+                            {graphIn.info.levels || graphIn.info.fromMore
+                                ? <p>{graphIn.info.fromMore ? 'MORE made this drawing, so the lines keep their levels.' : 'It has boxes inside boxes, so each part goes under its whole. The arrows become notes on the lines they start from.'}</p>
+                                : <>
+                                    <p>Each box becomes a line, under the box that leads to it. When an arrow goes to a box that already has its line, it becomes a loop note.</p>
+                                    <label>Start from <select value={graphIn.start || ''} onChange={e => setGraphIn({ ...graphIn, start: e.target.value })} style={{ maxWidth: '100%' }}>{graphIn.info.starts.map(s => <option key={s.id} value={s.id}>{s.words.length > 80 ? s.words.slice(0, 78) + '…' : s.words}</option>)}</select></label>
+                                </>}
+                            <label><input type="radio" checked={importOpts.how === 'add'} onChange={() => setImportOpts({ ...importOpts, how: 'add' })} /> Add the lines at the end</label>
+                            <label><input type="radio" checked={importOpts.how === 'replace'} onChange={() => setImportOpts({ ...importOpts, how: 'replace' })} /> Put them in place of this outline (Undo brings it back)</label>
+                            <p>The drawing itself is not changed.</p>
+                            <div className="panel-buttons"><button className="btn" onClick={readGraphIn}>Make the outline</button> <button className="btn" onClick={() => { setPanel(null); setGraphIn(null); }}>Close</button></div>
+                        </div>
+                    )}
                     {panel === 'import' && (
                         <div className="panel">
                             <h3>Import</h3>
-                            <p>Bring in an OPML file (from another outliner), a text file with indented lines, a wiki page (.json), or one of our own saved files.</p>
+                            <p>Bring in an OPML file (from another outliner), a text file with indented lines, a wiki page (.json), a Graph Tool drawing (.json), or one of our own saved files.</p>
                             <label><input type="radio" checked={importOpts.how === 'add'} onChange={() => setImportOpts({ ...importOpts, how: 'add' })} /> Add the lines at the end</label>
                             <label><input type="radio" checked={importOpts.how === 'replace'} onChange={() => setImportOpts({ ...importOpts, how: 'replace' })} /> Put them in place of this outline (Undo brings it back)</label>
                             <div className="panel-buttons">
@@ -3715,6 +4250,7 @@ ${body}
                                     <tr><td>⌥G</td><td>Gather the marked lines under this one</td></tr>
                                     <tr><td>⌥B</td><td>Put a check box on the line, or take it off</td></tr>
                                     <tr><td>⌥X</td><td>Check or uncheck the box</td></tr>
+                                    <tr><td>⌥L</td><td>Loop note: say which other line this one leads back to</td></tr>
                                     <tr><td>⌥S</td><td>Status: red, yellow, green, blue, none</td></tr>
                                     <tr><td>⌥K</td><td>Clone</td></tr>
                                     <tr><td>⌥J</td><td>Jump to the next copy of a clone</td></tr>
@@ -3769,6 +4305,7 @@ ${body}
                             <button className="btn" onClick={redo} disabled={h.index >= h.list.length - 1}>↷ Redo</button>
                             <button className="btn" onClick={() => { const r = hoistedNode ? C.addChild(outline, hoistedNode.id, 'New section') : C.newLineAtEnd(outline, 'New section'); commit(r.tree); focusLine(r.id, 'end'); }}>+ Section</button>
                             <button className="btn" onClick={() => run('mark')} title="Mark or unmark the line (⌥M)">✔ Mark</button>
+                            <button className="btn" onClick={() => run('loop')} title="Say which other line this one leads to, such as a line above it (⌥L). An experiment.">↩ Loop note</button>
                             <button className="btn" onClick={() => run('box')} title="Put a check box on the line or the lines picked, or take it off (⌥B). ⌥X checks it.">☐ Box</button>
                             <button className="btn" onClick={() => run('boxUnder')} title="Check boxes on every line under this one that has nothing under it">☐ Boxes under</button>
                             <button className="btn" onClick={() => setPanel(panel === 'gather' ? null : 'gather')} disabled={!marked.length} title="Bring the marked lines under the line you are on (⌥G)">Gather {marked.length ? `(${marked.length})` : ''}</button>
@@ -3809,7 +4346,7 @@ ${body}
                             <button className="btn" onClick={saveOutline}>💾 Save</button>
                             <button className="btn" onClick={loadOutline}>📂 Load</button>
                             <button className="btn" onClick={makeSnapshot} title="Save one .html file with MORE and this outline inside. Send it to anyone: it opens in their browser, with no internet and nothing to install.">📦 Snapshot</button>
-                            <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in OPML or indented text">⇣ Import…</button>
+                            <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in a Graph Tool drawing, a wiki page, OPML or indented text">⇣ Import…</button>
                             <button className="btn" onClick={() => setPanel(panel === 'export' ? null : 'export')} title="Print, or export as HTML, Markdown, OPML, FedWiki or text">🖨 Export / Print…</button>
                             <button className="btn" onClick={insertImageNode} title="Insert image (PNG, SVG, JPG…)">🖼 Image</button>
                             <button className="btn" onClick={insertDrawingNode} title="A Graph Tool drawing on a line of its own, worked the same way as on a wiki page">◇ Drawing</button>

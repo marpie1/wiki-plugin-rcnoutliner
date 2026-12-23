@@ -106,6 +106,7 @@ function Node({ node, x }) {
         onClick={e => {
           e.stopPropagation()
           if (isEditing) return
+          if (e.target.closest('.rcn-node-text a[href]')) return   // a click on a link opens it
           if (e.shiftKey || e.metaKey || e.ctrlKey) { x.onSelect(node.id, e.shiftKey ? 'range' : 'toggle'); return }
           // A click on the words puts the cursor where it landed; a click beside them picks the whole line.
           const words = e.target.closest('.rcn-node-text')
@@ -190,7 +191,8 @@ function OutlinerPlugin({ item, $item }) {
   const [outlineStyle, setOutlineStyle] = useState(() => item.outlineStyle || 'default')
   const [docRules, setDocRules] = useState(() => item.docRules || [])
   const [statusWords, setStatusWords] = useState(() => item.statusWords || {})   // this outline's own words for the colors, typed in MORE
-  const [expanded, setExpanded] = useState({})
+  // item.startFolded: the top lines open closed, and one click shows everything under a line
+  const [expanded, setExpanded] = useState(() => item.startFolded ? Object.fromEntries((item.outline || []).filter(n => n.children && n.children.length).map(n => [n.id, false])) : {})
   const [selected, setSelected] = useState([])
   const [editingId, setEditingId] = useState(() => startTyping.has(item.id) && item.outline && item.outline[0] ? item.outline[0].id : null)
   const [dirty, setDirty] = useState(false)

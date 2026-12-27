@@ -317,7 +317,7 @@
         @media print { .filter-bar button { display: none; } }
 
         /* ── MORE 3.0 additions (Dec 2026) ── */
-        .gutter { display: flex; align-items: flex-start; gap: var(--gutgap); flex-shrink: 0; cursor: pointer; position: relative; }
+        .gutter { display: flex; align-items: flex-start; align-self: stretch; gap: var(--gutgap); flex-shrink: 0; cursor: pointer; position: relative; }
         /* The drag handle and the mark tick hang in the margin, so they take no room from the indent. */
         .gutter .drag-handle { position: absolute; left: calc(-1 * (var(--btnw) + 2.6rem)); top: 0; margin-top: 0.1rem; }
         .gutter .mark-sign { position: absolute; left: calc(-1 * (var(--btnw) + 1.1rem)); top: 0; }
@@ -2856,7 +2856,8 @@
                                     {hasChildren && <button className="action-btn" onClick={() => x.run('promote', [node.id])} title="Bring the lines under this one up to its level (⌥P)">Promote</button>}
                                     <button className="action-btn" onClick={() => x.run('fold', [node.id])} title="Show only the first line of long words (⌥F)">{node.fold ? 'Unfold' : 'Fold'}</button>
                                     <button className="action-btn" onClick={() => x.run('remove', [node.id])}>Delete</button>
-                                    {depth > 0 && <button className="action-btn" onClick={() => x.run('outdent', [node.id])}>← Outdent</button>}
+                                    {index > 0 && <button className="action-btn" onClick={() => x.run('indent', [node.id])} title="Move this line in, under the line above it (Tab)">→ Indent</button>}
+                                    {depth > 0 && <button className="action-btn" onClick={() => x.run('outdent', [node.id])} title="Move this line out one level (Shift+Tab)">← Outdent</button>}
                                     {index > 0 && <button className="action-btn" onClick={() => x.run('up', [node.id])}>↑</button>}
                                     {index < siblingCount - 1 && <button className="action-btn" onClick={() => x.run('down', [node.id])}>↓</button>}
                                 </div>
@@ -4303,6 +4304,8 @@ ${body}
                                 <div className="side-tools">
                             <button className="btn" onClick={undo} disabled={h.index <= 0}>↶ Undo</button>
                             <button className="btn" onClick={redo} disabled={h.index >= h.list.length - 1}>↷ Redo</button>
+                            <button className="btn" onMouseDown={(e) => e.preventDefault()} onClick={() => run('indent')} title="Move the line, or the lines picked, in one level, under the line above (Tab)">→ Indent</button>
+                            <button className="btn" onMouseDown={(e) => e.preventDefault()} onClick={() => run('outdent')} title="Move the line, or the lines picked, out one level (Shift+Tab)">← Outdent</button>
                             <button className="btn" onClick={() => { const r = hoistedNode ? C.addChild(outline, hoistedNode.id, 'New section') : C.newLineAtEnd(outline, 'New section'); commit(r.tree); focusLine(r.id, 'end'); }}>+ Section</button>
                             <button className="btn" onClick={() => run('mark')} title="Mark or unmark the line (⌥M)">✔ Mark</button>
                             <button className="btn" onClick={() => run('loop')} title="Say which other line this one leads to, such as a line above it (⌥L). An experiment.">↩ Loop note</button>

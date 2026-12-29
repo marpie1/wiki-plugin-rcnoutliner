@@ -262,6 +262,18 @@
         .cs:hover { transform: scale(1.2); }
         .cs.cs-sel { border-color: #1e293b; }
         .cp-custom { display: flex; align-items: center; gap: 6px; margin-top: 0.4rem; padding-top: 0.35rem; border-top: 1px solid var(--border); font-size: 0.75rem; color: var(--text-secondary); }
+        mark { color: inherit; }
+        .slide mark { color: #111; }
+        .hl-main { border-right: none; }
+        .hl-main span { padding: 0 0.25rem; }
+        .btn.btn-format.hl-more { min-width: 0; padding-left: 0.25rem; padding-right: 0.25rem; }
+        .hl-popover { position: fixed; background: var(--node-bg); border: 2px solid var(--border); padding: 0.6rem 0.7rem; z-index: 300; box-shadow: 0 4px 12px var(--shadow); font-size: 0.75rem; color: var(--text-primary); }
+        .hl-standard { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 0.5rem; }
+        .hl-name { border: 2px solid transparent; font: inherit; font-weight: 600; padding: 0.3rem 0.4rem; cursor: pointer; color: #111; }
+        .hl-name:hover, .hl-name.cs-sel { border-color: #1e293b; }
+        .hl-popover .cs { padding: 0; }
+        .hl-popover .hl-none { width: 100%; margin-top: 0.5rem; }
+        @media print { mark { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
         .cp-custom input[type=color] { width: 28px; height: 22px; border: 1px solid var(--border); border-radius: 3px; padding: 1px; cursor: pointer; }
 
         /* Search bar */
@@ -461,6 +473,7 @@
                   return Array.isArray(r.items) && r.items.length > 0 && r.items.every(function (i) { return i && i.id && i.text && i.scale; }); } },
     outline:  { label: 'Outliner',            a: 'an', format: 1, shape: function (r) { return Array.isArray(r.outline) && r.outline.every(function (n) { return n && typeof n.text === 'string'; }); } },
     a3:       { label: 'A3',                  a: 'an', format: 1, oldTag: function (r) { return r.kind === 'rcn.a3'; } },
+    calendar: { label: 'Calendar',            format: 1, shape: function (r) { return Array.isArray(r.events) && !!r.places && typeof r.name === 'string' && r.intervals === undefined; } },
     set:      { label: 'tool switcher set',   format: 1, shape: function (r) { return !r.nodes && typeof r.name === 'string' && (r.graph || r.timeline || r.table || r.map) !== undefined; } }
   };
   // Old endings that still mean a tool. Every .rcn.json before Nov 2026 is a
@@ -521,7 +534,7 @@
     wsm: 'open it in the Weighted Selection Matrix', wsmballot: 'open it in the WSM ballot page', wsmanswers: 'open it in the WSM group page', wsmacross: 'open it in the WSM across-groups page',
     evsm: 'open it in the e-VSM survey (Setup → Import Config)', evsmanswers: 'open it in the e-VSM Aggregator or the e-VSM Report',
     evsmsession: 'open it in the e-VSM Aggregator', evsmitems: 'open it in the e-VSM survey (Setup → Extra Items)',
-    outline: 'open it in the Outliner',
+    outline: 'open it in the Outliner', calendar: 'open it in the RCN Calendar',
     set: 'tools open it from a ?set= link, not from here' };
   function wrongTool(h) {
     var t = TOOLS[h.tool];
@@ -538,7 +551,7 @@
   // Vester) can't be opened by a double-click yet.
   var PAGES = {
     graph: 'tools/graph-tool-v22.html', timeline: 'tools/rcn-timeline.html', map: 'maps/rcn_map.html',
-    issue: 'tools/issue-polygon-map.html', terrain: 'tools/rcn-terrain.html', spc: 'tools/rcn-spc.html',
+    issue: 'tools/issue-polygon-map.html', calendar: 'tools/rcn-calendar.html', terrain: 'tools/rcn-terrain.html', spc: 'tools/rcn-spc.html',
     rasch: 'tools/rcn-rasch.html', a3: 'tools/a3.html', ert: 'tools/ert-pie.html', set: 'tools/rcn-set-maker.html',
     wsm: 'tools/rcn-wsm.html', wsmballot: 'tools/rcn-wsm-ballot.html', wsmanswers: 'tools/rcn-wsm-group.html', wsmacross: 'tools/rcn-wsm-across.html',
     evsm: 'tools/evsm-svg-v3.html', evsmitems: 'tools/evsm-svg-v3.html',
@@ -758,7 +771,7 @@
           return o;
         });
       };
-      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); t.check = s.check; t.status = s.status;
+      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); if (s.ownLabel) t.ownLabel = copy(s.ownLabel); else delete t.ownLabel; t.check = s.check; t.commentMarks = copy(s.commentMarks); t.status = s.status;
       if (s.loops && s.loops.length) t.loops = copy(s.loops); else delete t.loops;
       if (s.type) { t.type = s.type; t.src = s.src; t.alt = s.alt; t.width = s.width; }
       t.children = rebuild(s.children || []);
@@ -796,6 +809,7 @@
   function setFields(nodes, id, fields) {
     var t = copy(nodes), hit = find(t, id);
     if (!hit) return nodes;
+    if (fields.comment !== undefined && hit.node.commentMarks) hit.node.commentMarks = moveMarks(hit.node.commentMarks, hit.node.comment, fields.comment);
     Object.assign(hit.node, fields);
     return syncTouched(t, [id]);
   }
@@ -803,18 +817,72 @@
   function setText(nodes, id, html) { return setFields(nodes, id, { text: html }); }
   function setComment(nodes, id, text) { return setFields(nodes, id, { comment: text }); }
 
+  // ── Highlights ───────────────────────────────────────────────────────────
+  //
+  // In a line's words a highlight is <mark style="background-color:#rrggbb">. A comment
+  // is plain text, so its highlights sit beside it: node.commentMarks = [{ from, to, color }],
+  // counted in characters, in order, never overlapping. They move as the comment is edited.
+
+  function paintMarks(marks, from, to, color) {
+    var out = [];
+    (marks || []).forEach(function (m) {
+      if (m.from < from) out.push({ from: m.from, to: Math.min(m.to, from), color: m.color });
+      if (m.to > to) out.push({ from: Math.max(m.from, to), to: m.to, color: m.color });
+    });
+    if (color && to > from) out.push({ from: from, to: to, color: color });
+    out.sort(function (a, b) { return a.from - b.from; });
+    return out.reduce(function (list, m) {
+      var last = list[list.length - 1];
+      if (last && last.to === m.from && last.color === m.color) last.to = m.to; else list.push(m);
+      return list;
+    }, []);
+  }
+
+  // The comment went from `was` to `now`: keep each highlight on its own words.
+  function moveMarks(marks, was, now) {
+    if (!marks || !marks.length) return undefined;
+    was = String(was || ''); now = String(now || '');
+    if (was === now) return copy(marks);
+    var p = 0, s = 0, at = was ? now.indexOf(was) : -1;
+    var out;
+    if (at >= 0) out = marks.map(function (m) { return { from: m.from + at, to: m.to + at, color: m.color }; });
+    else {
+      while (p < was.length && p < now.length && was[p] === now[p]) p++;
+      while (s < was.length - p && s < now.length - p && was[was.length - 1 - s] === now[now.length - 1 - s]) s++;
+      var end = was.length - s, newEnd = now.length - s, by = newEnd - end;
+      out = marks.map(function (m) {
+        return { from: m.from >= end ? m.from + by : m.from <= p ? m.from : newEnd, to: m.to <= p ? m.to : m.to >= end ? m.to + by : p, color: m.color };
+      });
+    }
+    out = out.filter(function (m) { return m.to > m.from; });
+    return out.length ? out : undefined;
+  }
+
+  function setCommentHighlight(nodes, id, from, to, color) {
+    var hit = find(nodes, id);
+    if (!hit) return nodes;
+    var marks = paintMarks(hit.node.commentMarks, from, to, color);
+    return setFields(nodes, id, { commentMarks: marks.length ? marks : undefined });
+  }
+
+  function dropHighlight(html) { return String(html || '').replace(/<\/?mark\b[^>]*>/gi, ''); }
+
   // ── New lines, split and join ────────────────────────────────────────────
 
   // Return: the new line goes under an open line that has sub-lines (as its first),
   // otherwise just below it at the same level.
+  function sameLabel(line, from) { if (from && from.ownLabel) line.ownLabel = copy(from.ownLabel); }
+
   function newLineAfter(nodes, id, expanded, text) {
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
     var n = hit.node, touched;
     if (n.children && n.children.length && isOpen(expanded, n) && n.type !== 'image') {
+      sameLabel(nl, n.children[0]);
       n.children.unshift(nl); touched = [n.id];
     } else {
       if (n.check) nl.check = 'open';        // the next line of a checklist has a box too
+      sameLabel(nl, n);                      // and the next line of a list styled by hand carries on
       hit.siblings.splice(hit.index + 1, 0, nl); touched = [hit.parent ? hit.parent.id : null];
     }
     return { tree: finish(nodes, t, touched), id: nl.id };
@@ -824,6 +892,7 @@
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
     if (hit.node.check) nl.check = 'open';
+    sameLabel(nl, hit.node);
     hit.siblings.splice(hit.index, 0, nl);
     return { tree: finish(nodes, t, [hit.parent ? hit.parent.id : null]), id: nl.id };
   }
@@ -838,6 +907,7 @@
     if (!hit) return { tree: nodes, id: null };
     var lastKid = hit.node.children[hit.node.children.length - 1];
     if (lastKid && lastKid.check) nl.check = 'open';
+    sameLabel(nl, lastKid);
     hit.node.children.push(nl);
     return { tree: finish(nodes, t, [id]), id: nl.id };
   }
@@ -871,7 +941,7 @@
     if (!hit || !prev || hit.node.type === 'image' || prev.node.type === 'image') return null;
     var at = plain(String(prev.node.text || '').replace(/<br\s*\/?>/gi, '')).length;
     prev.node.text = joinHtml(prev.node.text, hit.node.text);
-    if (!prev.node.comment && hit.node.comment) prev.node.comment = hit.node.comment;
+    if (!prev.node.comment && hit.node.comment) { prev.node.comment = hit.node.comment; prev.node.commentMarks = hit.node.commentMarks; }
     joinLoops(t, hit.node, prev.node);
     var kids = hit.node.children || [];
     hit.siblings.splice.apply(hit.siblings, [hit.index, 1].concat(kids));
@@ -1308,7 +1378,16 @@
       var c = 0;
       if (opts.commentsToo !== false && n.comment) {
         var re = regexFor(query, opts.caseSensitive);
-        n.comment = n.comment.replace(re, function () { c++; return replacement; });
+        // one at a time, so that each highlight stays on its own words
+        var from = 0, m;
+        while ((re.lastIndex = from, m = re.exec(n.comment))) {
+          var end = m.index + m[0].length, by = replacement.length - m[0].length, start = m.index;
+          n.comment = n.comment.slice(0, start) + replacement + n.comment.slice(end);
+          if (n.commentMarks) n.commentMarks = n.commentMarks.map(function (k) {
+            return { from: k.from >= end ? k.from + by : k.from <= start ? k.from : start, to: k.to <= start ? k.to : k.to >= end ? k.to + by : start + replacement.length, color: k.color };
+          }).filter(function (k) { return k.to > k.from; });
+          c++; from = start + replacement.length;
+        }
       }
       if (r.count || c) { n.text = r.html; total += r.count + c; touched.push(n.id); }
     });
@@ -1368,14 +1447,24 @@
   // Outline styles mixed in one outline. style: the whole outline's; rules: from effectiveRules.
   // Gives { id: { style, text, depth } } for every line. A style set on a line starts from its own
   // beginning under that line (I, or 1) unless the line itself has the same style; then it carries on.
+  // A line picked by hand (node.ownLabel = { style, group }) counts only with the lines picked with it,
+  // and the lines around it count as if it were not there.
   function lineLabels(nodes, rules, style) {
     var out = {};
     var go = function (list, depth, parent) {
-      list.forEach(function (n, i) {
-        var r = rules[n.id] || {}, st = r.label || style || 'default', d = depth;
-        if (r.labelFrom) {
-          var owner = out[r.labelFrom.id];
-          d = r.labelFrom.level - 1 + (owner && owner.style === st ? owner.depth + 1 : 0);
+      var rest = 0, groups = {};
+      list.forEach(function (n) {
+        var r = rules[n.id] || {}, st = r.label || style || 'default', d = depth, i, own = n.ownLabel;
+        if (own && own.style !== st) {
+          st = own.style;
+          i = groups[own.group] = (groups[own.group] === undefined ? 0 : groups[own.group] + 1);
+          d = parent && parent.style === st ? parent.depth + 1 : 0;
+        } else {
+          i = rest++;
+          if (r.labelFrom) {
+            var owner = out[r.labelFrom.id];
+            d = r.labelFrom.level - 1 + (owner && owner.style === st ? owner.depth + 1 : 0);
+          }
         }
         var prefix = st === 'numbered' && parent && parent.style === st && parent.text ? parent.text + '.' : '';
         out[n.id] = { style: st, depth: d, text: st === 'default' || st === 'none' ? '' : marker(st, d, i, prefix) };
@@ -1384,6 +1473,30 @@
     };
     go(nodes, 0, null);
     return out;
+  }
+
+  // One outline style on exactly these lines, wherever they are (label null: take it off).
+  // under: everything under each of them too. Lines picked together count together; lines put
+  // right beside others already picked, in the same style, join them.
+  function labelLines(nodes, ids, label, under) {
+    var t = copy(nodes), picked = {}, group = uid();
+    if (under) ids = topmost(t, ids);
+    ids.forEach(function (id) { picked[id] = true; });
+    if (label) ids.some(function (id) {
+      var hit = find(t, id); if (!hit) return false;
+      return [hit.siblings[hit.index - 1], hit.siblings[hit.index + 1]].some(function (s) {
+        if (s && !picked[s.id] && s.ownLabel && s.ownLabel.style === label) { group = s.ownLabel.group; return true; }
+        return false;
+      });
+    });
+    ids.forEach(function (id) {
+      var hit = find(t, id); if (!hit) return;
+      if (label) hit.node.ownLabel = { style: label, group: group }; else delete hit.node.ownLabel;
+      if (!under) return;
+      walk(hit.node.children || [], function (n) { delete n.ownLabel; if (n.rules) n.rules = withLabel(n.rules, 1, null, null); });
+      hit.node.rules = withLabel(hit.node.rules, 1, null, label);
+    });
+    return syncTouched(t, ids);
   }
 
   // Put one outline style into a set of rules, for levels from..to (to null: all the way down),
@@ -1410,7 +1523,7 @@
   // Every line's own outline style taken off; the rest of its rules stay.
   function clearLineLabels(nodes) {
     var t = copy(nodes);
-    walk(t, function (n) { if (n.rules && n.rules.some(function (r) { return r.label; })) n.rules = withLabel(n.rules, 1, null, null); });
+    walk(t, function (n) { delete n.ownLabel; if (n.rules && n.rules.some(function (r) { return r.label; })) n.rules = withLabel(n.rules, 1, null, null); });
     return t;
   }
 
@@ -1685,7 +1798,9 @@
       var list = map.from[n.id] || [], via = vias[n.id] ? viaWords(vias[n.id]) : '';
       delete n.loops; delete n.via;
       if (!list.length && !via) return;
-      n.comment = [via ? '↓ ' + via : '', String(n.comment || '').trim()].concat(list.map(loopSentence)).filter(Boolean).join('\n');
+      var was = String(n.comment || '');
+      n.comment = [via ? '↓ ' + via : '', was.trim()].concat(list.map(loopSentence)).filter(Boolean).join('\n');
+      if (n.commentMarks) n.commentMarks = moveMarks(moveMarks(n.commentMarks, was, was.trim()), was.trim(), n.comment);
     });
     return t;
   }
@@ -2173,6 +2288,8 @@
 
   function toFedWikiPage(nodes, title, opts) {
     opts = opts || {};
+    nodes = copy(nodes);                           // highlights stay in MORE: a highlighted line is an unchanged line
+    walk(nodes, function (n) { if (n.text) n.text = dropHighlight(n.text); });
     var maxHeading = opts.headingLevels || 2;      // ## and ###
     var story = [], used = {}, extras = {};
     walk(nodes, function (n) { if (n.wiki && n.wiki.extras) Object.keys(n.wiki.extras).forEach(function (id) { extras[id] = n.wiki.extras[id]; }); });
@@ -2315,7 +2432,7 @@
     setMarks: setMarks, clearMarks: clearMarks, markedIds: markedIds, gather: gather,
     matches: matches, replace: replace, replaceInHtml: replaceInHtml,
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,
-    lineLabels: lineLabels, withLabel: withLabel, labelAt: labelAt, clearLineLabels: clearLineLabels,
+    lineLabels: lineLabels, withLabel: withLabel, labelLines: labelLines, labelAt: labelAt, clearLineLabels: clearLineLabels,
     marker: marker, toRoman: toRoman, scoped: scoped,
     fromIndentedText: fromIndentedText, toIndentedText: toIndentedText, fromOPML: fromOPML, toOPML: toOPML,
     toGraph: toGraph, fromGraph: fromGraph, graphInfo: graphInfo, freshIds: freshIds,
@@ -2323,6 +2440,7 @@
     loopMap: loopMap, loopTarget: loopTarget, loopLead: loopLead, loopSignWords: loopSignWords, loopKindWords: loopKindWords, loopSentence: loopSentence,
     addLoop: addLoop, setLoop: setLoop, removeLoop: removeLoop, loopsAsComments: loopsAsComments,
     fromFedWikiPage: fromFedWikiPage, toFedWikiPage: toFedWikiPage, wikiSlug: wikiSlug,
+    paintMarks: paintMarks, moveMarks: moveMarks, setCommentHighlight: setCommentHighlight, dropHighlight: dropHighlight,
     wikiInlineToHtml: wikiInlineToHtml, htmlToWikiInline: htmlToWikiInline
   };
   root.MoreCore = api;
@@ -2444,6 +2562,7 @@
             '\tEsc picks the whole line; Shift+↑ and Shift+↓ pick more',
             'Try It Out',
             '\tClick + Comment to add a comment',
+            '\t⌥Y highlights the chosen words in the last color used; again takes it off',
             '\t⌥M marks a line; ⌥G gathers the marked lines under the line you are on',
             '\t⌥K makes a clone; change one copy and every copy changes'
         ].join('\n')));
@@ -2540,6 +2659,93 @@
             return div.innerHTML;
         };
 
+        // ── Highlights ──────────────────────────────────────────────────
+        const HIGHLIGHTS = [['Yellow', '#fff176'], ['Green', '#c5e1a5'], ['Blue', '#b3e5fc'], ['Pink', '#f8bbd0'], ['Orange', '#ffcc80'], ['Purple', '#e1bee7']];
+        const hslHex = (h, s, l) => '#' + [0, 8, 4].map(n => {
+            const k = (n + h / 30) % 12;
+            return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+        }).join('');
+        // The full palette: ten colors across, five strengths down, pale to deep.
+        const HL_PALETTE = [0.9, 0.8, 0.68, 0.5, 0.33].flatMap(l => [0, 25, 42, 56, 85, 140, 178, 208, 265, 320].map(h => hslHex(h, 0.9, l)));
+        const hexOf = (css) => {
+            const m = String(css || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/);
+            if (m) return m[4] !== undefined && parseFloat(m[4]) === 0 ? '' : '#' + [m[1], m[2], m[3]].map(v => (+v).toString(16).padStart(2, '0')).join('');
+            return /^#[0-9a-f]{6}$/i.test(css) ? css.toLowerCase() : '';
+        };
+        // On a deep color the words turn white, so they can still be read.
+        const markCss = (color) => {
+            const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+            return `background-color:${color}` + (0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18 ? ';color:#ffffff' : '');
+        };
+        const textNodesOf = (el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) out.push(w.currentNode); return out; };
+        // The highlights in an element, counted in characters: [{ from, to, color }]
+        const readMarks = (el) => {
+            let at = 0, marks = [];
+            textNodesOf(el).forEach(t => {
+                let color = '';
+                for (let p = t.parentNode; p && p !== el && !color; p = p.parentNode) color = hexOf(p.style && p.style.backgroundColor);
+                if (color) marks = C.paintMarks(marks, at, at + t.length, color);
+                at += t.length;
+            });
+            return marks;
+        };
+        // Put exactly these highlights on an element's words. Bold, links and the rest stay as they are.
+        const writeMarks = (el, marks) => {
+            [...el.querySelectorAll('mark, [style*="background"]')].forEach(m => {
+                if (m.tagName !== 'MARK') { m.style.removeProperty('background-color'); m.style.removeProperty('background'); if (!m.getAttribute('style')) m.removeAttribute('style'); }
+                if (m.tagName === 'MARK' || (m.tagName === 'SPAN' && !m.attributes.length)) m.replaceWith(...m.childNodes);
+            });
+            el.normalize();
+            let at = 0;
+            textNodesOf(el).forEach(t => {
+                const start = at, end = at += t.length;
+                marks.filter(m => m.from < end && m.to > start).reverse().forEach(m => {   // from the back, so the front keeps its place
+                    const a = Math.max(m.from, start) - start, b = Math.min(m.to, end) - start;
+                    const piece = a > 0 ? t.splitText(a) : t;
+                    if (b - a < piece.length) piece.splitText(b - a);
+                    const mark = document.createElement('mark');
+                    mark.setAttribute('style', markCss(m.color));
+                    piece.replaceWith(mark); mark.appendChild(piece);
+                });
+            });
+        };
+        const paintHtml = (html, marks) => {
+            if (!marks || !marks.length) return html;
+            const d = document.createElement('div');
+            d.innerHTML = html; writeMarks(d, marks);
+            return d.innerHTML;
+        };
+        // A copy of the outline with every highlight taken off. The outline itself is not touched.
+        const withoutHighlights = (nodes) => {
+            const t = C.copy(nodes);
+            C.walk(t, n => {
+                delete n.commentMarks;
+                if (/<mark\b|background/i.test(n.text || '')) { const d = document.createElement('div'); d.innerHTML = n.text; writeMarks(d, []); n.text = d.innerHTML; }
+            });
+            return t;
+        };
+        // A comment as HTML for print, HTML and wiki pages, with its highlights.
+        const commentHtml = (node) => paintHtml(C.escapeHtml(node.comment.trim()), C.moveMarks(node.commentMarks, node.comment, node.comment.trim()));
+        // The chosen words inside an element, counted in characters; null when none are chosen there.
+        const rangeIn = (el) => {
+            const sel = window.getSelection();
+            if (!sel.rangeCount || sel.isCollapsed) return null;
+            const r = sel.getRangeAt(0);
+            if (!el.contains(r.startContainer) || !el.contains(r.endContainer)) return null;
+            const b = document.createRange(); b.selectNodeContents(el); b.setEnd(r.startContainer, r.startOffset);
+            const from = b.toString().length, to = from + r.toString().length;
+            return to > from ? { from, to } : null;
+        };
+        const chooseIn = (el, from, to) => {
+            const r = document.createRange(); let at = 0, begun = false;
+            for (const t of textNodesOf(el)) {
+                if (!begun && from < at + t.length) { r.setStart(t, from - at); begun = true; }
+                if (begun && to <= at + t.length) { r.setEnd(t, to - at); break; }
+                at += t.length;
+            }
+            if (begun) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+        };
+
         const linkifyText = (text) => {
             const safe = (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             return safe.replace(/(https?:\/\/[^\s]+)/g, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
@@ -2568,7 +2774,7 @@
         const slugOf = (t) => (C.plain(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'outline');
 
         // The label column's width for a style and level, in rem, wide enough for most labels at that level
-        // (Harvard's top level holds VIII.; legal grows a part per level). A wider label pushes only its own line.
+        // (Harvard's top level holds VIII.; legal grows a part per level). A wider label moves only its own line.
         const labelWidth = (style, depth) => {
             const ch = style === 'bullets' ? 1.3 : style === 'leaders' ? 1.5 : style === 'numeric' ? 3
                 : style === 'harvard' ? [5, 2.5, 3, 2.5, 4.5][depth % 5] : style === 'numbered' ? 2 * (depth + 1) : 0;
@@ -2815,6 +3021,7 @@
                                     commentEditing ? (
                                         <textarea
                                             className="node-comment"
+                                            data-comment-id={node.id}
                                             style={{fontSize: lineSize}}
                                             value={node.comment}
                                             onChange={(e) => x.onComment(node.id, e.target.value)}
@@ -2831,9 +3038,10 @@
                                         <div className="node-comment-row">
                                             <div
                                                 className="node-comment-view"
+                                                data-comment-id={node.id}
                                                 style={{fontSize: lineSize}}
-                                                onClick={(e) => { if (e.target.tagName !== 'A') setCommentEditing(true); }}
-                                                dangerouslySetInnerHTML={{ __html: linkifyText(node.comment) }}
+                                                onClick={(e) => { if (e.target.tagName !== 'A' && !rangeIn(e.currentTarget)) setCommentEditing(true); }}
+                                                dangerouslySetInnerHTML={{ __html: paintHtml(linkifyText(node.comment), node.commentMarks) }}
                                             />
                                             <button className="comment-full-btn" title="Open this comment in the whole window" onClick={() => x.onCommentFull(node.id)}>⤢</button>
                                         </div>
@@ -3402,23 +3610,33 @@
             const labelsMap = useMemo(() => C.lineLabels(visibleOutline, rulesMap, style), [visibleOutline, rulesMap, style]);
             const ruleLine = selected[0] || currentId;
             // Outline styles can be mixed: one for the whole outline, others for a level or for the lines under a line.
-            const [styleOn, setStyleOn] = useState('all');   // 'all' | 'under' | a level number
+            const [styleOn, setStyleOn] = useState('all');   // 'all' | 'picked' | 'pickedUnder' | 'under' | a level number
             // The lines the style goes under: those picked, or the one being typed in. A line with nothing under it stands for its parent.
             const styleLines = [...new Set((selected.length ? selected : currentId ? [currentId] : []).map(id => {
                 const h = C.find(outline, id);
                 return !h ? null : h.node.children && h.node.children.length ? h.node : h.parent;
             }).filter(Boolean))];
-            const styleNow = styleOn === 'all' ? style
+            // The lines picked by hand, or the one being typed in: a style can go on exactly these.
+            const pickedLines = (selected.length ? selected : currentId ? [currentId] : []).map(id => (C.find(outline, id) || {}).node).filter(Boolean);
+            const onPicked = styleOn === 'picked' || styleOn === 'pickedUnder';
+            const anyPicked = selected.length > 0;
+            useEffect(() => { setStyleOn(on => anyPicked ? (on === 'all' ? 'picked' : on) : (on === 'picked' || on === 'pickedUnder' ? 'all' : on)); }, [anyPicked]);
+            const pickedStyles = [...new Set(pickedLines.map(n => n.ownLabel ? n.ownLabel.style : null))];
+            const styleNow = onPicked ? (pickedStyles.length === 1 ? pickedStyles[0] : undefined) : styleOn === 'all' ? style
                 : styleOn === 'under' ? (styleLines.length ? C.labelAt(styleLines[0].rules, 1, null) : undefined)
                 : C.labelAt(docRules, +styleOn, +styleOn);
             const mixedStyles = useMemo(() => {
                 let n = docRules.filter(r => r.label).length;
-                C.walk(outline, x => { if ((x.rules || []).some(r => r.label)) n++; });
+                C.walk(outline, x => { if (x.ownLabel || (x.rules || []).some(r => r.label)) n++; });
                 return n;
             }, [outline, docRules]);
             const chooseStyle = (st) => {
                 if (styleOn === 'all') { setStyle(st); if (mixedStyles) say('Levels and lines with a style of their own keep it.'); return; }
                 const label = st === 'default' ? 'none' : st;
+                if (onPicked) {
+                    if (!pickedLines.length) { say('Pick some lines first: ⌘-click each one, or Shift-click for a run of them.'); return; }
+                    commit(C.labelLines(outline, pickedLines.map(n => n.id), label, styleOn === 'pickedUnder')); return;
+                }
                 if (styleOn !== 'under') { setDocRules(C.withLabel(docRules, +styleOn, +styleOn, label)); return; }
                 if (!styleLines.length) { say('Click into a line that has lines under it.'); return; }
                 commit(styleLines.reduce((t, n) => C.setRules(t, n.id, C.withLabel(n.rules, 1, null, label)), outline));
@@ -3472,6 +3690,77 @@
                 if (savedRangeRef.current) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(savedRangeRef.current); }
                 document.execCommand('foreColor', false, color); setLastFontColor(color); setShowColorPicker(false);
             };
+            // ── Highlight ───────────────────────────────────────────────
+            const [hlColor, setHlColor] = useState(() => hexOf(localStorage.getItem('more-highlight')) || HIGHLIGHTS[0][1]);
+            const [hlOpen, setHlOpen] = useState(null);      // where the palette sits, or null
+            const hlRef = useRef(null), hlTarget = useRef(null);
+            // What a highlight goes on: words chosen in a comment or a line, or else the picked lines.
+            const highlightTarget = () => {
+                const box = document.activeElement;
+                if (box && box.matches('textarea.node-comment')) {
+                    const from = box.selectionStart, to = box.selectionEnd;
+                    return to > from ? { kind: 'comment', id: box.dataset.commentId, from, to } : null;
+                }
+                const sel = window.getSelection(), at = sel.rangeCount ? sel.getRangeAt(0).commonAncestorContainer : null;
+                const el = at && (at.nodeType === 1 ? at : at.parentElement), host = el && el.closest('.node-editor, .node-comment-view');
+                const r = host && rangeIn(host);
+                if (r) return host.matches('.node-editor') ? { kind: 'line', id: host.dataset.nodeId, ...r } : { kind: 'comment', id: host.dataset.commentId, ...r };
+                return selected.length ? { kind: 'lines', ids: selected.slice() } : null;
+            };
+            const nodeOf = (id) => { let hit = null; C.walk(outline, n => { if (String(n.id) === String(id)) hit = n; }); return hit; };
+            const allIn = (marks, from, to, color) => marks.some(m => m.from <= from && m.to >= to && m.color === color);
+            // color null takes the highlight off. toggle: the same color a second time takes it off too.
+            const highlight = (color, target, toggle) => {
+                const t = target || highlightTarget();
+                if (!t) { say('Choose some words first, or pick whole lines at their left edge.'); return; }
+                if (color) { setHlColor(color); try { localStorage.setItem('more-highlight', color); } catch (e) {} }
+                if (t.kind === 'comment') {
+                    const n = nodeOf(t.id); if (!n) return;
+                    const off = !color || (toggle && allIn(n.commentMarks || [], t.from, t.to, color));
+                    commit(C.setCommentHighlight(outline, n.id, t.from, t.to, off ? null : color), 'h' + n.id);
+                    const box = document.activeElement;
+                    if (box && box.matches('textarea.node-comment')) box.blur();     // the highlight shows on the finished comment
+                    return;
+                }
+                const lines = (t.kind === 'line' ? [t.id] : t.ids).map(nodeOf).filter(n => n && n.type !== 'image').map(n => {
+                    const d = document.createElement('div'); d.innerHTML = n.text || '';
+                    return { n, d, marks: readMarks(d), from: t.kind === 'line' ? t.from : 0, to: t.kind === 'line' ? t.to : d.textContent.length };
+                }).filter(l => l.to > l.from);
+                if (!lines.length) return;
+                const off = !color || (toggle && lines.every(l => allIn(l.marks, l.from, l.to, color)));
+                let next = outline;
+                lines.forEach(l => { writeMarks(l.d, C.paintMarks(l.marks, l.from, l.to, off ? null : color)); next = C.setText(next, l.n.id, l.d.innerHTML); });
+                commit(next, 'h' + lines.map(l => l.n.id).join());
+                if (t.kind === 'line') setTimeout(() => {
+                    const el = document.querySelector(`.node-editor[data-node-id="${CSS.escape(String(t.id))}"]`);
+                    if (el && document.activeElement === el) chooseIn(el, t.from, t.to);
+                }, 0);
+            };
+            // ⌥Y: the last color used, on chosen words in a line or a comment, or on the picked lines.
+            // Layout effect: a key pressed right after picking lines must see the new pick.
+            useLayoutEffect(() => {
+                const onKey = (e) => {
+                    if (e.code !== 'KeyY' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || presentationMode) return;
+                    const box = e.target;
+                    if (box.matches && box.matches('input, textarea:not(.node-comment)')) return;
+                    e.preventDefault(); e.stopPropagation();
+                    highlight(hlColor, null, true);
+                };
+                document.addEventListener('keydown', onKey, true);
+                return () => document.removeEventListener('keydown', onKey, true);
+            });
+            const openHighlights = (e) => {
+                if (hlOpen) { setHlOpen(null); return; }
+                const b = hlRef.current.getBoundingClientRect();
+                setHlOpen({ left: Math.max(8, Math.min(b.left, window.innerWidth - 250)), top: b.bottom + 4 });
+            };
+            const pickHighlight = (color) => { highlight(color); setHlOpen(null); };
+            useEffect(() => {
+                if (!hlOpen) return;
+                const away = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : hlRef.current && !hlRef.current.contains(e.target)) setHlOpen(null); };
+                document.addEventListener('mousedown', away); document.addEventListener('keydown', away);
+                return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', away); };
+            }, [hlOpen]);
             useEffect(() => {
                 if (!showColorPicker) return;
                 const handler = (e) => { if (colorPickerRef.current && !colorPickerRef.current.contains(e.target)) setShowColorPicker(false); };
@@ -3516,7 +3805,7 @@
                     const lo = +o.commentFrom || 1, hi = +o.commentTo || Infinity, first = +o.fromLevel || 1;
                     t = C.copy(t); C.walk(t, (n, p, i, depth) => { const level = depth + first; if (level < lo || level > hi) n.comment = ''; });
                 }
-                return t;
+                return o.noHighlights ? withoutHighlights(t) : t;
             };
             // In print and HTML: the sign and the word after the line, in the status colour but readable without it.
             const statusChip = (node) => {
@@ -3598,7 +3887,7 @@
                     return css;
                 };
                 const image = (node, depth) => `<figure style="margin:0.6rem 0 0.6rem ${o.look === 'report' ? depth * 1.5 : 0}rem"><img src="${node.src}" alt="${C.escapeHtml(node.alt || '')}" style="max-width:${node.width || 500}px;max-width:100%;border:1px solid #ccc"/>${node.alt ? `<figcaption style="font-size:0.85em;color:#555;margin-top:0.3rem">${C.escapeHtml(node.alt)}</figcaption>` : ''}</figure>`;
-                const comment = (node, style) => node.comment && node.comment.trim() ? `<div class="comment"${style ? ` style="${style}"` : ''}>${C.escapeHtml(node.comment.trim())}</div>` : '';
+                const comment = (node, style) => node.comment && node.comment.trim() ? `<div class="comment"${style ? ` style="${style}"` : ''}>${commentHtml(node)}</div>` : '';
 
                 const outlineWalk = (nodes, depth) => nodes.map((node) => {
                     if (node.type === 'image') return image(node, depth);
@@ -3662,6 +3951,7 @@
 <style>
   body { font-family: ${face}; font-size: ${pt}; max-width: 800px; margin: 3rem auto; padding: 0 2rem; color: #111; line-height: 1.45; }
   h1 { font-size: 1.6em; font-weight: 700; margin: 0 0 0.9em; padding-bottom: 0.3em; border-bottom: 1px solid #ccc; }
+  mark { color: inherit; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .comment { color: #555; font-style: italic; border-left: 2px solid #bbb; padding-left: 0.5em; margin: 0.1em 0 0.3em; white-space: pre-wrap; }
   .outline .line { display: flex; align-items: baseline; gap: 0.45em; margin: 0.18em 0; }
   .outline .line.top { margin-top: 0.45em; }
@@ -3687,7 +3977,7 @@
   .words, h2, h3 { break-after: avoid; }
   ${o.keepTogether ? `.outline .line, .sec { break-inside: avoid; }` : ''}
   ${o.newPageTop ? `.outline > .line.top ~ .line.top, .sec.top ~ .sec.top, nav.contents + .outline > .line.top:first-child, nav.contents + .sec.top { break-before: page; }` : ''}
-  ${o.blackOnly ? `body, body * { color: #000 !important; } .comment, .outline.guides .kids { border-color: #000 !important; }` : ''}
+  ${o.blackOnly ? `body, body * { color: #000 !important; } .comment, .outline.guides .kids { border-color: #000 !important; } mark { background: none !important; border-bottom: 2px solid #000; }` : ''}
   ${pageCss}
 </style>
 </head>
@@ -3716,7 +4006,7 @@ ${body}
                     nodes.forEach(node => {
                         const text = C.boxSign(node) + (node.text || '') + statusChip(node);
                         const comment = node.comment && node.comment.trim()
-                            ? `<div style="margin:0.2rem 0 0.2rem 1.5rem;color:#6b6355;font-style:italic;border-left:3px solid #6b6355;padding-left:0.5rem;font-size:0.9em">${C.escapeHtml(node.comment.trim())}</div>` : '';
+                            ? `<div style="margin:0.2rem 0 0.2rem 1.5rem;color:#6b6355;font-style:italic;border-left:3px solid #6b6355;padding-left:0.5rem;font-size:0.9em">${commentHtml(node)}</div>` : '';
                         const hasChildren = node.children && node.children.length > 0;
                         // Lines under a line sit in a box 1.2rem in from it, so each level steps in under the one above.
                         const kids = hasChildren ? `<div style="margin-left:1.2rem">${buildHtml(node.children, depth + 1)}</div>` : '';
@@ -3771,6 +4061,13 @@ ${body}
                     (pos) => doSave({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy) }),
                     () => doSave(null), { timeout: 5000 });
                 else doSave(null);
+            };
+            // A second file, with no highlights in it. The outline on screen keeps its highlights, and still counts as not saved.
+            const saveWithoutHighlights = () => {
+                let data = { outline: withoutHighlights(outline), expanded, style, font, spacing, customSpacing, showComments, title, nodeMargin, textPadding, lineHeight, docRules, statusWords, savedAt: new Date().toISOString(), savedLocation: null };
+                if (window.RCNFormat) data = RCNFormat.stamp(data, 'outline');
+                download(`${slugOf(title)}-no-highlights-${Date.now()}.outline.json`, JSON.stringify(data, null, 2), 'application/json');
+                say('Saved a copy with no highlights. Your outline here still has them.');
             };
             // Snapshot: this page and the outline in one .html file that opens anywhere, with no internet.
             // React, React DOM and Babel are fetched once and written into the file; in a snapshot they are already there.
@@ -4157,6 +4454,7 @@ ${body}
                                     <label className={exportOpts.look === 'outline' ? '' : 'off'}><input type="checkbox" disabled={exportOpts.look !== 'outline'} checked={exportOpts.guides} onChange={e => setExportOpts({ ...exportOpts, guides: e.target.checked })} /> Thin lines showing the levels</label>
                                     <label><input type="checkbox" checked={exportOpts.ruleLooks} onChange={e => setExportOpts({ ...exportOpts, ruleLooks: e.target.checked })} /> Colours and sizes from Rules</label>
                                     <label><input type="checkbox" checked={exportOpts.blackOnly} onChange={e => setExportOpts({ ...exportOpts, blackOnly: e.target.checked })} /> Black only (every colour prints black)</label>
+                                    <label><input type="checkbox" checked={!!exportOpts.noHighlights} onChange={e => setExportOpts({ ...exportOpts, noHighlights: e.target.checked })} /> Leave out highlights</label>
                                     <label>Margins <select value={exportOpts.margins} onChange={e => setExportOpts({ ...exportOpts, margins: e.target.value })}><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option><option value="custom">Type a size</option></select>{exportOpts.margins === 'custom' && <input type="text" value={exportOpts.marginSize} placeholder="2cm or 1in" title="A size in cm, mm, in or pt, such as 2.5cm or 1in" onChange={e => setExportOpts({ ...exportOpts, marginSize: e.target.value })} />}</label>
                                     <label><input type="checkbox" checked={exportOpts.keepTogether} onChange={e => setExportOpts({ ...exportOpts, keepTogether: e.target.checked })} /> Keep each line with the lines under it, when they fit on a page</label>
                                     <label><input type="checkbox" checked={exportOpts.newPageTop} onChange={e => setExportOpts({ ...exportOpts, newPageTop: e.target.checked })} /> Each top line starts a new page</label>
@@ -4248,6 +4546,7 @@ ${body}
                                     <tr><td>⌥F</td><td>Fold: show only the first line of long words</td></tr>
                                     <tr><td>⌥C</td><td>Show or hide the line's comment (adds one if none)</td></tr>
                                     <tr><td>⌥M</td><td>Mark or unmark</td></tr>
+                                    <tr><td>⌥Y</td><td>Highlight the chosen words or picked lines in the last color; again takes it off</td></tr>
                                     <tr><td>⌥G</td><td>Gather the marked lines under this one</td></tr>
                                     <tr><td>⌥B</td><td>Put a check box on the line, or take it off</td></tr>
                                     <tr><td>⌥X</td><td>Check or uncheck the box</td></tr>
@@ -4270,7 +4569,7 @@ ${body}
                     )}
 
                     <div className={`main-content${menuOpen ? '' : ' menu-closed'}`}>
-                        <aside className="sidebar" hidden={!menuOpen}>
+                        <aside className="sidebar" hidden={!menuOpen} style={hlOpen ? { zIndex: 90 } : undefined}>
                             <div className="sidebar-section side-tools-section">
                                 <h3>Text</h3>
                                 <div className="side-tools">
@@ -4294,6 +4593,27 @@ ${body}
                                             <span>More</span>
                                             <input type="color" defaultValue={lastFontColor} onMouseDown={saveSelBeforeCustomPick} onChange={(e) => applyCustomColor(e.target.value)} title="Custom color" />
                                         </div>
+                                    </div>
+                                )}
+                            </div>
+                            <div className="color-picker-wrap" ref={hlRef}>
+                                <button className="btn btn-format hl-main" aria-label="Highlight" onMouseDown={(e) => e.preventDefault()} onClick={() => highlight(hlColor, null, true)} title="Highlight the chosen words, or the picked lines, in this color (⌥Y). Again takes it off.">
+                                    <span style={Object.fromEntries(markCss(hlColor).split(';').map(p => p.split(':')).map(([k, v]) => [k === 'color' ? k : 'backgroundColor', v]))}>H</span>
+                                </button>
+                                <button className="btn btn-format hl-more" aria-label="Highlight colors" aria-expanded={!!hlOpen} onMouseDown={(e) => e.preventDefault()} onClick={openHighlights} title="Highlight colors">▾</button>
+                                {hlOpen && (
+                                    <div className="hl-popover" style={hlOpen}>
+                                        <div className="hl-standard">
+                                            {HIGHLIGHTS.map(([name, color]) => <button key={color} className={`hl-name${color === hlColor ? ' cs-sel' : ''}`} style={{ background: color }} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHighlight(color)}>{name}</button>)}
+                                        </div>
+                                        <div className="cp-grid">
+                                            {HL_PALETTE.map(color => <button key={color} className={`cs${color === hlColor ? ' cs-sel' : ''}`} style={{ background: color }} aria-label={'Highlight ' + color} title={color} onMouseDown={(e) => e.preventDefault()} onClick={() => pickHighlight(color)} />)}
+                                        </div>
+                                        <label className="cp-custom">
+                                            <span>Any color</span>
+                                            <input type="color" value={hlColor} onMouseDown={() => { hlTarget.current = highlightTarget(); }} onChange={(e) => highlight(e.target.value, hlTarget.current)} title="Choose any color" />
+                                        </label>
+                                        <button className="btn hl-none" onMouseDown={(e) => e.preventDefault()} onClick={() => pickHighlight(null)}>No highlight</button>
                                     </div>
                                 )}
                             </div>
@@ -4347,6 +4667,7 @@ ${body}
                                 <div className="side-tools">
                             <button className="btn" onClick={newDocument}>📄 New</button>
                             <button className="btn" onClick={saveOutline}>💾 Save</button>
+                            <button className="btn" onClick={saveWithoutHighlights} title="Save a copy with no highlights in it. The outline here keeps its highlights.">💾 Save without highlights</button>
                             <button className="btn" onClick={loadOutline}>📂 Load</button>
                             <button className="btn" onClick={makeSnapshot} title="Save one .html file with MORE and this outline inside. Send it to anyone: it opens in their browser, with no internet and nothing to install.">📦 Snapshot</button>
                             <button className="btn" onClick={() => setPanel(panel === 'import' ? null : 'import')} title="Bring in a Graph Tool drawing, a wiki page, OPML or indented text">⇣ Import…</button>
@@ -4367,9 +4688,12 @@ ${body}
                                 <h3>Outline Style</h3>
                                 <label className="style-on">Use it on <select value={styleOn} onChange={e => setStyleOn(e.target.value)}>
                                     <option value="all">the whole outline</option>
+                                    <option value="picked">{selected.length > 1 ? `only the ${selected.length} lines picked` : 'only this line'}</option>
+                                    <option value="pickedUnder">{selected.length > 1 ? `the ${selected.length} lines picked, and all under them` : 'this line, and all under it'}</option>
                                     <option value="under">{styleLines.length > 1 ? `lines under the ${styleLines.length} picked` : styleLines.length ? `lines under “${(C.plain(styleLines[0].text) || '(blank)').slice(0, 22)}”` : 'lines under one line'}</option>
                                     {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>level {n} only</option>)}
                                 </select></label>
+                                {styleOn === 'all' && <p className="side-note">To style only some lines, pick them first: ⌘-click each one, or Shift-click for a run.</p>}
                                 {styleOn === 'under' && !styleLines.length && <p className="side-note">Click into a line that has lines under it.</p>}
                                 {[
                                     { key: 'default',  label: 'None',    preview: '—' },
@@ -4388,7 +4712,7 @@ ${body}
                                     </div>);
                                 })}
                                 {styleOn !== 'all' && <div className={`style-option ${styleNow === null ? 'active' : ''}`} onClick={() => chooseStyle(null)}>{styleNow === null ? '✓ ' : ''}Same as the rest</div>}
-                                {mixedStyles > 0 && <button className="btn btn-small" onClick={oneStyle} title="Take off the styles set on single levels and under single lines">One style everywhere</button>}
+                                {mixedStyles > 0 && <button className="btn btn-small" onClick={oneStyle} title="Take off the styles set on single levels, on picked lines and under single lines">One style everywhere</button>}
                             </div>
                             <div className="sidebar-section">
                                 <h3>Rules</h3>

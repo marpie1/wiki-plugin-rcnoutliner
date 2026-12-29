@@ -141,7 +141,7 @@
           return o;
         });
       };
-      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); t.check = s.check; t.status = s.status;
+      t.text = s.text; t.comment = s.comment; t.fold = s.fold; t.commentHidden = s.commentHidden; t.rules = copy(s.rules); if (s.ownLabel) t.ownLabel = copy(s.ownLabel); else delete t.ownLabel; t.check = s.check; t.commentMarks = copy(s.commentMarks); t.status = s.status;
       if (s.loops && s.loops.length) t.loops = copy(s.loops); else delete t.loops;
       if (s.type) { t.type = s.type; t.src = s.src; t.alt = s.alt; t.width = s.width; }
       t.children = rebuild(s.children || []);
@@ -179,6 +179,7 @@
   function setFields(nodes, id, fields) {
     var t = copy(nodes), hit = find(t, id);
     if (!hit) return nodes;
+    if (fields.comment !== undefined && hit.node.commentMarks) hit.node.commentMarks = moveMarks(hit.node.commentMarks, hit.node.comment, fields.comment);
     Object.assign(hit.node, fields);
     return syncTouched(t, [id]);
   }
@@ -186,18 +187,72 @@
   function setText(nodes, id, html) { return setFields(nodes, id, { text: html }); }
   function setComment(nodes, id, text) { return setFields(nodes, id, { comment: text }); }
 
+  // ── Highlights ───────────────────────────────────────────────────────────
+  //
+  // In a line's words a highlight is <mark style="background-color:#rrggbb">. A comment
+  // is plain text, so its highlights sit beside it: node.commentMarks = [{ from, to, color }],
+  // counted in characters, in order, never overlapping. They move as the comment is edited.
+
+  function paintMarks(marks, from, to, color) {
+    var out = [];
+    (marks || []).forEach(function (m) {
+      if (m.from < from) out.push({ from: m.from, to: Math.min(m.to, from), color: m.color });
+      if (m.to > to) out.push({ from: Math.max(m.from, to), to: m.to, color: m.color });
+    });
+    if (color && to > from) out.push({ from: from, to: to, color: color });
+    out.sort(function (a, b) { return a.from - b.from; });
+    return out.reduce(function (list, m) {
+      var last = list[list.length - 1];
+      if (last && last.to === m.from && last.color === m.color) last.to = m.to; else list.push(m);
+      return list;
+    }, []);
+  }
+
+  // The comment went from `was` to `now`: keep each highlight on its own words.
+  function moveMarks(marks, was, now) {
+    if (!marks || !marks.length) return undefined;
+    was = String(was || ''); now = String(now || '');
+    if (was === now) return copy(marks);
+    var p = 0, s = 0, at = was ? now.indexOf(was) : -1;
+    var out;
+    if (at >= 0) out = marks.map(function (m) { return { from: m.from + at, to: m.to + at, color: m.color }; });
+    else {
+      while (p < was.length && p < now.length && was[p] === now[p]) p++;
+      while (s < was.length - p && s < now.length - p && was[was.length - 1 - s] === now[now.length - 1 - s]) s++;
+      var end = was.length - s, newEnd = now.length - s, by = newEnd - end;
+      out = marks.map(function (m) {
+        return { from: m.from >= end ? m.from + by : m.from <= p ? m.from : newEnd, to: m.to <= p ? m.to : m.to >= end ? m.to + by : p, color: m.color };
+      });
+    }
+    out = out.filter(function (m) { return m.to > m.from; });
+    return out.length ? out : undefined;
+  }
+
+  function setCommentHighlight(nodes, id, from, to, color) {
+    var hit = find(nodes, id);
+    if (!hit) return nodes;
+    var marks = paintMarks(hit.node.commentMarks, from, to, color);
+    return setFields(nodes, id, { commentMarks: marks.length ? marks : undefined });
+  }
+
+  function dropHighlight(html) { return String(html || '').replace(/<\/?mark\b[^>]*>/gi, ''); }
+
   // ── New lines, split and join ────────────────────────────────────────────
 
   // Return: the new line goes under an open line that has sub-lines (as its first),
   // otherwise just below it at the same level.
+  function sameLabel(line, from) { if (from && from.ownLabel) line.ownLabel = copy(from.ownLabel); }
+
   function newLineAfter(nodes, id, expanded, text) {
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
     var n = hit.node, touched;
     if (n.children && n.children.length && isOpen(expanded, n) && n.type !== 'image') {
+      sameLabel(nl, n.children[0]);
       n.children.unshift(nl); touched = [n.id];
     } else {
       if (n.check) nl.check = 'open';        // the next line of a checklist has a box too
+      sameLabel(nl, n);                      // and the next line of a list styled by hand carries on
       hit.siblings.splice(hit.index + 1, 0, nl); touched = [hit.parent ? hit.parent.id : null];
     }
     return { tree: finish(nodes, t, touched), id: nl.id };
@@ -207,6 +262,7 @@
     var t = copy(nodes), hit = find(t, id), nl = blank(text);
     if (!hit) return { tree: nodes, id: null };
     if (hit.node.check) nl.check = 'open';
+    sameLabel(nl, hit.node);
     hit.siblings.splice(hit.index, 0, nl);
     return { tree: finish(nodes, t, [hit.parent ? hit.parent.id : null]), id: nl.id };
   }
@@ -221,6 +277,7 @@
     if (!hit) return { tree: nodes, id: null };
     var lastKid = hit.node.children[hit.node.children.length - 1];
     if (lastKid && lastKid.check) nl.check = 'open';
+    sameLabel(nl, lastKid);
     hit.node.children.push(nl);
     return { tree: finish(nodes, t, [id]), id: nl.id };
   }
@@ -254,7 +311,7 @@
     if (!hit || !prev || hit.node.type === 'image' || prev.node.type === 'image') return null;
     var at = plain(String(prev.node.text || '').replace(/<br\s*\/?>/gi, '')).length;
     prev.node.text = joinHtml(prev.node.text, hit.node.text);
-    if (!prev.node.comment && hit.node.comment) prev.node.comment = hit.node.comment;
+    if (!prev.node.comment && hit.node.comment) { prev.node.comment = hit.node.comment; prev.node.commentMarks = hit.node.commentMarks; }
     joinLoops(t, hit.node, prev.node);
     var kids = hit.node.children || [];
     hit.siblings.splice.apply(hit.siblings, [hit.index, 1].concat(kids));
@@ -691,7 +748,16 @@
       var c = 0;
       if (opts.commentsToo !== false && n.comment) {
         var re = regexFor(query, opts.caseSensitive);
-        n.comment = n.comment.replace(re, function () { c++; return replacement; });
+        // one at a time, so that each highlight stays on its own words
+        var from = 0, m;
+        while ((re.lastIndex = from, m = re.exec(n.comment))) {
+          var end = m.index + m[0].length, by = replacement.length - m[0].length, start = m.index;
+          n.comment = n.comment.slice(0, start) + replacement + n.comment.slice(end);
+          if (n.commentMarks) n.commentMarks = n.commentMarks.map(function (k) {
+            return { from: k.from >= end ? k.from + by : k.from <= start ? k.from : start, to: k.to <= start ? k.to : k.to >= end ? k.to + by : start + replacement.length, color: k.color };
+          }).filter(function (k) { return k.to > k.from; });
+          c++; from = start + replacement.length;
+        }
       }
       if (r.count || c) { n.text = r.html; total += r.count + c; touched.push(n.id); }
     });
@@ -751,14 +817,24 @@
   // Outline styles mixed in one outline. style: the whole outline's; rules: from effectiveRules.
   // Gives { id: { style, text, depth } } for every line. A style set on a line starts from its own
   // beginning under that line (I, or 1) unless the line itself has the same style; then it carries on.
+  // A line picked by hand (node.ownLabel = { style, group }) counts only with the lines picked with it,
+  // and the lines around it count as if it were not there.
   function lineLabels(nodes, rules, style) {
     var out = {};
     var go = function (list, depth, parent) {
-      list.forEach(function (n, i) {
-        var r = rules[n.id] || {}, st = r.label || style || 'default', d = depth;
-        if (r.labelFrom) {
-          var owner = out[r.labelFrom.id];
-          d = r.labelFrom.level - 1 + (owner && owner.style === st ? owner.depth + 1 : 0);
+      var rest = 0, groups = {};
+      list.forEach(function (n) {
+        var r = rules[n.id] || {}, st = r.label || style || 'default', d = depth, i, own = n.ownLabel;
+        if (own && own.style !== st) {
+          st = own.style;
+          i = groups[own.group] = (groups[own.group] === undefined ? 0 : groups[own.group] + 1);
+          d = parent && parent.style === st ? parent.depth + 1 : 0;
+        } else {
+          i = rest++;
+          if (r.labelFrom) {
+            var owner = out[r.labelFrom.id];
+            d = r.labelFrom.level - 1 + (owner && owner.style === st ? owner.depth + 1 : 0);
+          }
         }
         var prefix = st === 'numbered' && parent && parent.style === st && parent.text ? parent.text + '.' : '';
         out[n.id] = { style: st, depth: d, text: st === 'default' || st === 'none' ? '' : marker(st, d, i, prefix) };
@@ -767,6 +843,30 @@
     };
     go(nodes, 0, null);
     return out;
+  }
+
+  // One outline style on exactly these lines, wherever they are (label null: take it off).
+  // under: everything under each of them too. Lines picked together count together; lines put
+  // right beside others already picked, in the same style, join them.
+  function labelLines(nodes, ids, label, under) {
+    var t = copy(nodes), picked = {}, group = uid();
+    if (under) ids = topmost(t, ids);
+    ids.forEach(function (id) { picked[id] = true; });
+    if (label) ids.some(function (id) {
+      var hit = find(t, id); if (!hit) return false;
+      return [hit.siblings[hit.index - 1], hit.siblings[hit.index + 1]].some(function (s) {
+        if (s && !picked[s.id] && s.ownLabel && s.ownLabel.style === label) { group = s.ownLabel.group; return true; }
+        return false;
+      });
+    });
+    ids.forEach(function (id) {
+      var hit = find(t, id); if (!hit) return;
+      if (label) hit.node.ownLabel = { style: label, group: group }; else delete hit.node.ownLabel;
+      if (!under) return;
+      walk(hit.node.children || [], function (n) { delete n.ownLabel; if (n.rules) n.rules = withLabel(n.rules, 1, null, null); });
+      hit.node.rules = withLabel(hit.node.rules, 1, null, label);
+    });
+    return syncTouched(t, ids);
   }
 
   // Put one outline style into a set of rules, for levels from..to (to null: all the way down),
@@ -793,7 +893,7 @@
   // Every line's own outline style taken off; the rest of its rules stay.
   function clearLineLabels(nodes) {
     var t = copy(nodes);
-    walk(t, function (n) { if (n.rules && n.rules.some(function (r) { return r.label; })) n.rules = withLabel(n.rules, 1, null, null); });
+    walk(t, function (n) { delete n.ownLabel; if (n.rules && n.rules.some(function (r) { return r.label; })) n.rules = withLabel(n.rules, 1, null, null); });
     return t;
   }
 
@@ -1068,7 +1168,9 @@
       var list = map.from[n.id] || [], via = vias[n.id] ? viaWords(vias[n.id]) : '';
       delete n.loops; delete n.via;
       if (!list.length && !via) return;
-      n.comment = [via ? '↓ ' + via : '', String(n.comment || '').trim()].concat(list.map(loopSentence)).filter(Boolean).join('\n');
+      var was = String(n.comment || '');
+      n.comment = [via ? '↓ ' + via : '', was.trim()].concat(list.map(loopSentence)).filter(Boolean).join('\n');
+      if (n.commentMarks) n.commentMarks = moveMarks(moveMarks(n.commentMarks, was, was.trim()), was.trim(), n.comment);
     });
     return t;
   }
@@ -1556,6 +1658,8 @@
 
   function toFedWikiPage(nodes, title, opts) {
     opts = opts || {};
+    nodes = copy(nodes);                           // highlights stay in MORE: a highlighted line is an unchanged line
+    walk(nodes, function (n) { if (n.text) n.text = dropHighlight(n.text); });
     var maxHeading = opts.headingLevels || 2;      // ## and ###
     var story = [], used = {}, extras = {};
     walk(nodes, function (n) { if (n.wiki && n.wiki.extras) Object.keys(n.wiki.extras).forEach(function (id) { extras[id] = n.wiki.extras[id]; }); });
@@ -1698,7 +1802,7 @@
     setMarks: setMarks, clearMarks: clearMarks, markedIds: markedIds, gather: gather,
     matches: matches, replace: replace, replaceInHtml: replaceInHtml,
     effectiveRules: effectiveRules, setRules: setRules, RULE_FIELDS: RULE_FIELDS,
-    lineLabels: lineLabels, withLabel: withLabel, labelAt: labelAt, clearLineLabels: clearLineLabels,
+    lineLabels: lineLabels, withLabel: withLabel, labelLines: labelLines, labelAt: labelAt, clearLineLabels: clearLineLabels,
     marker: marker, toRoman: toRoman, scoped: scoped,
     fromIndentedText: fromIndentedText, toIndentedText: toIndentedText, fromOPML: fromOPML, toOPML: toOPML,
     toGraph: toGraph, fromGraph: fromGraph, graphInfo: graphInfo, freshIds: freshIds,
@@ -1706,6 +1810,7 @@
     loopMap: loopMap, loopTarget: loopTarget, loopLead: loopLead, loopSignWords: loopSignWords, loopKindWords: loopKindWords, loopSentence: loopSentence,
     addLoop: addLoop, setLoop: setLoop, removeLoop: removeLoop, loopsAsComments: loopsAsComments,
     fromFedWikiPage: fromFedWikiPage, toFedWikiPage: toFedWikiPage, wikiSlug: wikiSlug,
+    paintMarks: paintMarks, moveMarks: moveMarks, setCommentHighlight: setCommentHighlight, dropHighlight: dropHighlight,
     wikiInlineToHtml: wikiInlineToHtml, htmlToWikiInline: htmlToWikiInline
   };
   root.MoreCore = api;

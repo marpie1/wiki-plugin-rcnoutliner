@@ -4,7 +4,7 @@
     {
       "type": "paragraph",
       "id": "c7e4a913f2b8d046",
-      "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
+      "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking — agendas, plans, breakdowns, and outlines — as living wiki content."
     },
     {
       "type": "paragraph",
@@ -14,7 +14,7 @@
     {
       "type": "paragraph",
       "id": "9f2b6e7a3d1c8054",
-      "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones, Option-B puts a check box on a line or takes it off, Option-X checks it, and Option-S goes to the next status color. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. One outline can mix styles, such as Roman numerals for the main parts and bullets inside one of them; they come along too. Only the outline you opened MORE from is saved."
+      "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones, Option-B puts a check box on a line or takes it off, Option-X checks it, and Option-S goes to the next status color. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. → Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. One outline can mix styles, such as Roman numerals for the main parts and bullets inside one of them; they come along too. Only the outline you opened MORE from is saved."
     },
     {
       "type": "paragraph",
@@ -23,8 +23,18 @@
     },
     {
       "type": "paragraph",
+      "id": "a7c1e0b94d2f6835",
+      "text": "Highlights. Choose some words in a line or a comment, then click Highlight. Click it again to take the highlight off. The small arrow beside it opens six standard colors, a full palette, any color you like, and No highlight. Option-Y highlights in the last color you used. To highlight whole lines, press Escape to pick a line, Shift+Up or Down to pick more, then Option-Y. Highlights go to MORE and come back with the outline."
+    },
+    {
+      "type": "paragraph",
+      "id": "c3d8a15e7b904f26",
+      "text": "Size. Drag the bottom right corner to make the outline any size. If you drag it wider than the page, the page widens with it. Full fills the browser window; click Full again, or press Escape, to go back. Default makes it as wide as the page and as tall as the outline. Your browser remembers the size you dragged, for you only. It does not change the page for anyone else."
+    },
+    {
+      "type": "paragraph",
       "id": "b2c3d4e5f6a70002",
-      "text": "Outline content is autosaved to the wiki via FedWiki's native page API. The plugin works on any FedWiki instance \u2014 no local proxy or server required."
+      "text": "Outline content is autosaved to the wiki via FedWiki's native page API. The plugin works on any FedWiki instance — no local proxy or server required."
     },
     {
       "type": "rcnoutliner",
@@ -51,7 +61,7 @@
       "item": {
         "type": "paragraph",
         "id": "c7e4a913f2b8d046",
-        "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Create, edit, indent, and reorder nodes inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
+        "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Create, edit, indent, and reorder nodes inline without leaving the wiki. Use it to capture structured thinking — agendas, plans, breakdowns, and outlines — as living wiki content."
       },
       "date": 1782864001000
     },
@@ -62,7 +72,7 @@
       "item": {
         "type": "paragraph",
         "id": "a1b2c3d4e5f60001",
-        "text": "Keyboard shortcuts \u2014 Enter: add a sibling node below. Tab: indent (make the node a child of the one above). Shift-Tab: outdent back to the parent's level. F2 or double-click: enter edit mode. Escape: exit edit mode. Delete or Backspace on an empty node: remove it. Arrow Up / Down: navigate between nodes. Typing any printable character while a node is selected jumps directly into edit mode."
+        "text": "Keyboard shortcuts — Enter: add a sibling node below. Tab: indent (make the node a child of the one above). Shift-Tab: outdent back to the parent's level. F2 or double-click: enter edit mode. Escape: exit edit mode. Delete or Backspace on an empty node: remove it. Arrow Up / Down: navigate between nodes. Typing any printable character while a node is selected jumps directly into edit mode."
       },
       "date": 1782864002000
     },
@@ -73,7 +83,7 @@
       "item": {
         "type": "paragraph",
         "id": "9f2b6e7a3d1c8054",
-        "text": "Click MORE to open the full MORE Outliner in a popup window. MORE adds Hoist \u2014 focus on any subtree by making it the temporary root, hiding everything above it. Exports: Markdown (indented list), HTML (nested list), and FedWiki ghost page (sends the outline as a new page into the wiki lineup, with each top-level node as a paragraph). Changes made in MORE are saved back to the wiki item when you click Save."
+        "text": "Click MORE to open the full MORE Outliner in a popup window. MORE adds Hoist — focus on any subtree by making it the temporary root, hiding everything above it. Exports: Markdown (indented list), HTML (nested list), and FedWiki ghost page (sends the outline as a new page into the wiki lineup, with each top-level node as a paragraph). Changes made in MORE are saved back to the wiki item when you click Save."
       },
       "date": 1782864003000
     },
@@ -84,7 +94,7 @@
       "item": {
         "type": "paragraph",
         "id": "b2c3d4e5f6a70002",
-        "text": "Outline content is autosaved to the wiki via FedWiki's native page API. The plugin works on any FedWiki instance \u2014 no local proxy or server required."
+        "text": "Outline content is autosaved to the wiki via FedWiki's native page API. The plugin works on any FedWiki instance — no local proxy or server required."
       },
       "date": 1782864004000
     },
@@ -141,7 +151,7 @@
       "item": {
         "type": "paragraph",
         "id": "9f2b6e7a3d1c8054",
-        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. A rule that gives one branch its own numbers comes along too."
+        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. → Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. A rule that gives one branch its own numbers comes along too."
       },
       "date": 1797272120262,
       "attribution": {
@@ -166,7 +176,7 @@
       "item": {
         "type": "paragraph",
         "id": "c7e4a913f2b8d046",
-        "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking \u2014 agendas, plans, breakdowns, and outlines \u2014 as living wiki content."
+        "text": "The Rcnoutliner plugin embeds a hierarchical outliner directly in a wiki page. Choose Rcnoutliner from the + menu and the outline appears at once, ready for typing. Create, edit, indent, and reorder lines inline without leaving the wiki. Use it to capture structured thinking — agendas, plans, breakdowns, and outlines — as living wiki content."
       },
       "date": 1797275998994
     },
@@ -186,7 +196,7 @@
       "item": {
         "type": "paragraph",
         "id": "9f2b6e7a3d1c8054",
-        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones, Option-B puts a check box on a line or takes it off, Option-X checks it, and Option-S goes to the next status color. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. \u2192 Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. One outline can mix styles, such as Roman numerals for the main parts and bullets inside one of them; they come along too. Only the outline you opened MORE from is saved."
+        "text": "Option (Alt) keys for MORE commands: Option-period opens or closes a line, Option-1 to Option-9 show that many levels (Option-0 shows all), Option-P promotes (the lines under a line come up to its level), Option-M marks, Option-K clones, Option-J jumps to the next copy of a clone, Option-U unclones, Option-B puts a check box on a line or takes it off, Option-X checks it, and Option-S goes to the next status color. Clones work as in MORE 3.0: every copy shares its words and the lines under it, so a change in one shows in all. Click MORE to open the full MORE Outliner in a window: it adds Hoist, comments, Gather, Find and Replace, rules by level, slides, a tree chart in the Graph Tool, OPML import, and printing and export of chosen lines and levels. → Wiki Item in MORE saves the outline back into this item, with its outline style (Harvard, Legal, Numeric, Bullets or Leaders), so the page shows the same numbers or bullets. One outline can mix styles, such as Roman numerals for the main parts and bullets inside one of them; they come along too. Only the outline you opened MORE from is saved."
       },
       "date": 1797727608570
     },

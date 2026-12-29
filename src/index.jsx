@@ -40,6 +40,7 @@ function collapsed() { const s = window.getSelection(); return s.rangeCount && s
 function setCaret(el, where) {
   const sel = window.getSelection()
   const r = document.createRange()
+  if (where && where.to > where.from) { C.chooseIn(el, where.from, where.to); return }   // words chosen, not just a place
   if (where === 'start') { r.setStart(el, 0); r.collapse(true) }
   else if (typeof where !== 'number') { r.selectNodeContents(el); r.collapse(false) }
   else {
@@ -86,6 +87,10 @@ function caretEdge(el, which) {
 // Keep the cursor where it is when a box or dot on the line is clicked.
 const stay = e => e.preventDefault()
 
+// ⌥Y: highlight in the last color used, as in MORE.
+const isHighlightKey = e => e.code === 'KeyY' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey
+const lastHighlight = () => { try { return C.hexOf(localStorage.getItem('more-highlight')) } catch (e) { return '' } }
+
 function Node({ node, x }) {
   const label = x.labels[node.id] || { text: '' }
   const status = C.statusOf(node.status)
@@ -110,7 +115,8 @@ function Node({ node, x }) {
           if (e.shiftKey || e.metaKey || e.ctrlKey) { x.onSelect(node.id, e.shiftKey ? 'range' : 'toggle'); return }
           // A click on the words puts the cursor where it landed; a click beside them picks the whole line.
           const words = e.target.closest('.rcn-node-text')
-          if (words && node.text) x.onEditAt(node.id, offsetAt(words, e.clientX, e.clientY))
+          // Words chosen by dragging stay chosen.
+          if (words && node.text) x.onEditAt(node.id, C.rangeIn(words) || offsetAt(words, e.clientX, e.clientY))
           else if (words) x.onEditAt(node.id, 'end')
           else x.onSelect(node.id, 'one')
         }}
@@ -155,16 +161,18 @@ function Node({ node, x }) {
       {x.commentEdit === node.id ? (
         <textarea
           class="rcn-comment rcn-comment-edit"
+          data-comment-id={node.id}
           rows={Math.max(1, (node.comment || '').split('\n').length)}
           placeholder="Comment"
           ref={el => { if (el && !el.dataset.opened) { el.dataset.opened = '1'; el.value = node.comment || ''; el.focus(); el.selectionStart = el.selectionEnd = el.value.length } }}
-          onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); e.currentTarget.blur() } }}
+          onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); e.currentTarget.blur() } else if (isHighlightKey(e)) { e.preventDefault(); x.onHighlight() } }}
           onInput={e => { e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = e.currentTarget.scrollHeight + 'px' }}
           onBlur={e => x.onCommentDone(node.id, e.currentTarget.value)}
           onClick={e => e.stopPropagation()}
         />
       ) : x.showComments && node.comment && !node.commentHidden && (
-        <div class="rcn-comment" title="Click to change the comment" onClick={e => { e.stopPropagation(); x.onCommentEdit(node.id) }}>{node.comment}</div>
+        <div class="rcn-comment" data-comment-id={node.id} title="Click to change the comment" onClick={e => { e.stopPropagation(); if (!C.rangeIn(e.currentTarget)) x.onCommentEdit(node.id) }}
+          dangerouslySetInnerHTML={{ __html: C.paintHtml(C.escapeHtml(node.comment), node.commentMarks) }} />
       )}
 
       {hasChildren && isExpanded && (
@@ -174,6 +182,28 @@ function Node({ node, x }) {
       )}
     </div>
   )
+}
+
+// ─── Size ────────────────────────────────────────────────────────────────────
+// Default: as wide as the page, as tall as the outline. Dragged: { w, h }, either one may be missing.
+// Each reader's size stays in their own browser; it is never written to the page.
+
+const MIN_W = 260, MIN_H = 160
+const sizeKey = id => 'rcn-outliner-size-' + id
+const savedSize = id => { try { return JSON.parse(localStorage.getItem(sizeKey(id))) || {} } catch (e) { return {} } }
+const keepSize = (id, size) => { try { if (size.w || size.h) localStorage.setItem(sizeKey(id), JSON.stringify(size)); else localStorage.removeItem(sizeKey(id)) } catch (e) {} }
+const widest = () => Math.max(MIN_W, window.innerWidth - 80)
+
+// An outline dragged wider than the wiki page widens the page with it (the widest outline on the page decides).
+function fitPage(root) {
+  const page = root && root.closest('.page')
+  if (!page) return
+  page.style.removeProperty('width')
+  const need = Math.max(0, ...[...page.querySelectorAll('.rcn-outliner-root[data-width]')].map(r => {
+    const column = r.parentElement.getBoundingClientRect().width
+    return +r.dataset.width > column ? page.offsetWidth + +r.dataset.width - column : 0
+  }))
+  if (need) page.style.width = Math.ceil(need) + 'px'
 }
 
 // ─── Main plugin component ───────────────────────────────────────────────────
@@ -200,6 +230,11 @@ function OutlinerPlugin({ item, $item }) {
   // Comments: the line whose comment is being written, and whether comments show at all (this view only).
   const [commentEdit, setCommentEdit] = useState(null)
   const [showComments, setShowComments] = useState(true)
+  const [hlColor, setHlColor] = useState(() => lastHighlight() || C.HIGHLIGHTS[0][1])
+  const [hlOpen, setHlOpen] = useState(false)
+  const hlTarget = useRef(null)
+  const [size, setSize] = useState(() => savedSize(item.id))
+  const [full, setFull] = useState(false)          // never kept: a page should not open covered
   const editRef = useRef(null)
   const containerRef = useRef(null)
   const saveTimer = useRef(null)
@@ -333,9 +368,45 @@ function OutlinerPlugin({ item, $item }) {
     }
   }
 
+  // ── Highlight: words chosen in a line or a comment, or else the picked lines ──
+  const highlightTarget = () => {
+    const root = containerRef.current, box = document.activeElement
+    if (box && root && root.contains(box) && box.matches('textarea.rcn-comment-edit')) {
+      const from = box.selectionStart, to = box.selectionEnd
+      return to > from ? { kind: 'comment', id: commentEdit, from, to } : null
+    }
+    if (editingId != null && editRef.current) {
+      const r = C.rangeIn(editRef.current)
+      return r ? { kind: 'line', id: editingId, ...r } : null
+    }
+    const sel = window.getSelection(), at = sel.rangeCount ? sel.getRangeAt(0).commonAncestorContainer : null
+    const el = at && (at.nodeType === 1 ? at : at.parentElement), host = el && el.closest('.rcn-comment[data-comment-id]')
+    const r = host && root && root.contains(host) && C.rangeIn(host)
+    if (r) return { kind: 'comment', id: host.dataset.commentId, ...r }
+    return selected.length ? { kind: 'lines', ids: selected.slice() } : null
+  }
+  // color null takes the highlight off. toggle: the same color a second time takes it off too.
+  const highlight = (color, target, toggle) => {
+    const t = target || highlightTarget()
+    if (!t) { say('Choose some words first, or press Esc to pick the whole line.'); return }
+    if (color) { setHlColor(color); try { localStorage.setItem('more-highlight', color) } catch (e) {} }
+    let base = current()
+    const box = document.activeElement
+    if (t.kind === 'comment' && box && box.matches('textarea.rcn-comment-edit')) {
+      // Keep what was just typed, then close the comment so the highlight shows.
+      base = C.setFields(base, commentEdit, { comment: box.value.replace(/\s+$/, ''), commentHidden: false })
+      setCommentEdit(null)
+    }
+    if (t.kind === 'line' && editingId === t.id && box === editRef.current) focusReq.current = { edit: t.id, caret: { from: t.from, to: t.to } }
+    if (t.kind === 'lines' && !(box && box.matches('input'))) focusReq.current = { select: endRef.current != null && t.ids.includes(endRef.current) ? endRef.current : t.ids[t.ids.length - 1] }
+    commit(C.highlightIn(base, t, color, toggle))
+  }
+  const pickHighlight = (color) => { highlight(color); setHlOpen(false) }
+
   // ⌥ keys (Option on a Mac, Alt elsewhere): the MORE commands
   const altKeys = (e) => {
     if (!e.altKey || e.metaKey || e.ctrlKey) return false
+    if (isHighlightKey(e)) { highlight(hlColor, null, true); return true }
     const digit = /^Digit(\d)$/.exec(e.code)
     if (digit) { setExpanded(C.expandToLevel(outline, +digit[1])); return true }
     const map = { KeyP: 'promote', KeyM: 'mark', KeyK: 'clone', KeyJ: 'nextClone', KeyU: 'unclone', Period: 'toggle', KeyC: 'comment', KeyB: 'box', KeyX: 'check', KeyS: 'status' }
@@ -551,6 +622,46 @@ function OutlinerPlugin({ item, $item }) {
     window._rcnOutlinerPending = { item, $item: $itemRef.current }
   }, [item])
 
+  const width = size.w ? Math.min(size.w, widest()) : 0
+  useLayoutEffect(() => { fitPage(containerRef.current) }, [width])
+  // Full uses the browser's top layer, so nothing on the wiki page can cover it or cut it off.
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!full || !el) return
+    if (el.showPopover) { el.setAttribute('popover', 'manual'); try { el.showPopover() } catch (e) {} }
+    // Esc first leaves the words, then the picked line; with nothing picked it leaves Full.
+    const onKey = e => { if (e.key === 'Escape' && !e.defaultPrevented) setFull(false) }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); el.removeAttribute('popover') }
+  }, [full])
+  const changeSize = (next) => { setSize(next); keepSize(item.id, next) }
+  const startResize = (e) => {
+    if (e.button) return
+    e.preventDefault(); e.stopPropagation()
+    const grip = e.currentTarget, box = containerRef.current.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY
+    let next = size
+    grip.setPointerCapture(e.pointerId)
+    const move = m => {
+      const dx = m.clientX - x0, dy = m.clientY - y0
+      // Only the side that was really dragged is fixed: a wider outline still grows as lines are added.
+      next = { ...size }
+      if (size.w || Math.abs(dx) > 6) next.w = Math.round(Math.min(widest(), Math.max(MIN_W, box.width + dx)))
+      if (size.h || Math.abs(dy) > 6) next.h = Math.round(Math.max(MIN_H, box.height + dy))
+      setSize(next)
+    }
+    const end = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end); changeSize(next) }
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end)
+  }
+  const resizeKey = (e) => {
+    const by = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key]
+    if (!by) return
+    e.preventDefault(); e.stopPropagation()
+    const box = containerRef.current.getBoundingClientRect(), next = { ...size }
+    if (by[0]) next.w = Math.round(Math.min(widest(), Math.max(MIN_W, box.width + by[0])))
+    if (by[1]) next.h = Math.round(Math.max(MIN_H, box.height + by[1]))
+    changeSize(next)
+  }
+
   const isEmpty = !outline || outline.length === 0
   const rules = useMemo(() => C.effectiveRules(outline || [], docRules), [outline, docRules])
   const labels = useMemo(() => C.lineLabels(outline || [], rules, outlineStyle), [outline, rules, outlineStyle])
@@ -559,21 +670,27 @@ function OutlinerPlugin({ item, $item }) {
   const x = { labels, boxCounts, colorCounts, statusWord: id => C.statusWord(id, statusWords), onLine: (cmd, id) => run(cmd, [id]), expanded, selected, editingId, editRef, onToggle: id => setExpanded(e => ({ ...e, [id]: e[id] === false })),
     onSelect, onEdit: id => editLine(id, 'end'),
     onEditAt: (id, caret) => { anchorRef.current = id; endRef.current = id; editLine(id, caret) },
-    commentEdit, showComments,
+    commentEdit, showComments, onHighlight: () => highlight(hlColor, null, true),
     onCommentEdit: id => { if (editingId != null && editRef.current) commit(C.setText(outline, editingId, editRef.current.innerHTML)); setEditingId(null); setCommentEdit(id) },
     onCommentDone: (id, text) => {
       setCommentEdit(null)
       const t = text.replace(/\s+$/, '')
-      const h = C.find(outline, id)
-      if (h && (h.node.comment || '') !== t) commit(C.setFields(outline, id, { comment: t, commentHidden: false }))
+      const now = keyRef.current.outline                   // the newest outline: a highlight may just have gone into it
+      const h = C.find(now, id)
+      if (h && (h.node.comment || '') !== t) commit(C.setFields(now, id, { comment: t, commentHidden: false }))
     },
     onEditKeyDown, onRowKeyDown, onBlurEdit }
 
   return (
-    <div class="rcn-outliner-root" ref={containerRef}>
+    <div class={'rcn-outliner-root' + (full ? ' rcn-full' : size.h ? ' rcn-tall' : '')} ref={containerRef} data-width={width || undefined}
+      style={{ width: !full && width ? width + 'px' : '', height: !full && size.h ? size.h + 'px' : '' }}>
       <div class="rcn-outliner-toolbar">
         <span class="rcn-outliner-title">{title || 'Outline'}</span>
         {notice && <span class="rcn-notice">{notice}</span>}
+        <span class="rcn-size" role="group" aria-label="Size">
+          <button class="rcn-tb-btn" aria-pressed={full} title={full ? 'Go back to the size before (Esc)' : 'Fill the browser window. Esc goes back.'} onMouseDown={stay} onClick={() => setFull(f => !f)}>Full</button>
+          <button class="rcn-tb-btn" aria-pressed={!full && !size.w && !size.h} title="As wide as the page and as tall as the outline. To choose your own size, drag the bottom right corner." onMouseDown={stay} onClick={() => { setFull(false); changeSize({}) }}>Default</button>
+        </span>
         <button class="rcn-tb-btn" onClick={openInMore} title="Open full MORE Outliner">MORE ↗</button>
       </div>
 
@@ -595,10 +712,30 @@ function OutlinerPlugin({ item, $item }) {
           onClick={addComment}>+ Comment</button>
         <button class="rcn-tb-btn" title="Put a check box on the line you are in or the lines picked, or take it off (⌥B)" onMouseDown={stay} onClick={() => run('box')}>☐ Box</button>
         <button class="rcn-tb-btn" title={'Color: ' + C.STATUSES.map(s => x.statusWord(s.id)).join(', ') + ', then none (⌥S). Type your own words for the colors in MORE.'} onMouseDown={stay} onClick={() => run('status')}>● Color</button>
+        <span class="rcn-hl">
+          <button class="rcn-tb-btn rcn-hl-main" aria-label="Highlight" title="Highlight the chosen words, or the picked lines, in this color (⌥Y). Again takes it off." onMouseDown={stay} onClick={() => highlight(hlColor, null, true)}><span style={C.markCss(hlColor)}>H</span> Highlight</button>
+          <button class="rcn-tb-btn rcn-hl-more" aria-label="Highlight colors" aria-expanded={hlOpen} title="Highlight colors" onMouseDown={stay} onClick={() => setHlOpen(v => !v)}>▾</button>
+        </span>
         <button class="rcn-tb-btn" onClick={() => setShowComments(v => !v)} title="Show or hide every comment in this outline (⌥C hides or shows one, or adds one)">{showComments ? 'Hide comments' : 'Show comments'}</button>
-        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Click the words to type there · Esc picks the whole line, Shift+↑↓ or Shift-click picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥C comment (add, hide, show) · click a comment to change it · ⌥M mark · ⌥B check box · ⌥X check it · ⌥S color · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
+        <span class="rcn-keys-hint" title={'Return new line · Shift+Return break inside · Tab / Shift+Tab in / out · ' + (IS_MAC ? '⌘⇧↑↓' : 'Ctrl+Shift+↑↓') + ' move · Backspace at the start joins · Click the words to type there · Esc picks the whole line, Shift+↑↓ or Shift-click picks more · ⌥. open/close · ⌥1–9 levels · ⌥P promote · ⌥C comment (add, hide, show) · click a comment to change it · ⌥M mark · ⌥B check box · ⌥X check it · ⌥S color · ⌥Y highlight · ⌥K clone · ⌥J next copy'}>⌨ keys</span>
         {dirty && <span class="rcn-saved-badge">✓</span>}
       </div>
+      {hlOpen && (
+        <div class="rcn-hl-colors" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setHlOpen(false) } }}>
+          <div class="rcn-hl-standard">
+            {C.HIGHLIGHTS.map(([name, color]) => <button key={color} class={color === hlColor ? 'rcn-hl-on' : ''} style={{ background: color }} onMouseDown={stay} onClick={() => pickHighlight(color)}>{name}</button>)}
+          </div>
+          <div class="rcn-hl-grid">
+            {C.HL_PALETTE.map(color => <button key={color} class={color === hlColor ? 'rcn-hl-on' : ''} style={{ background: color }} aria-label={'Highlight ' + color} title={color} onMouseDown={stay} onClick={() => pickHighlight(color)} />)}
+          </div>
+          <div class="rcn-hl-last">
+            <label>Any color <input type="color" value={hlColor} title="Choose any color" onMouseDown={() => { hlTarget.current = highlightTarget() }} onInput={e => highlight(e.currentTarget.value, hlTarget.current)} /></label>
+            <button class="rcn-tb-btn" onMouseDown={stay} onClick={() => pickHighlight(null)}>No highlight</button>
+          </div>
+        </div>
+      )}
+      {!full && <div class="rcn-grip" role="button" tabIndex={0} aria-label="Drag to change the size, or use the arrow keys" title="Drag to change the size"
+        onPointerDown={startResize} onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onKeyDown={resizeKey} />}
     </div>
   )
 }
@@ -613,7 +750,21 @@ const CSS = `
   background: #f9f9f9;
   border-top: 2px solid #c8d8e0;
   min-height: 60px;
+  box-sizing: border-box;
+  position: relative;
 }
+/* A height of its own: the lines scroll, and the buttons above and below stay in sight. */
+.rcn-tall, .rcn-full { display: flex; flex-direction: column; overflow: auto; }
+.rcn-tall > *, .rcn-full > * { flex-shrink: 0; }
+.rcn-tall > .rcn-outliner-tree, .rcn-full > .rcn-outliner-tree { flex: 1 1 0; min-height: 60px; overflow: auto; }
+.rcn-full { position: fixed; inset: 0; z-index: 10000; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 14px 18px; border: none; color: inherit; }
+.rcn-size { display: inline-flex; }
+.rcn-size button:first-child { border-radius: 3px 0 0 3px; border-right: none; }
+.rcn-size button:last-child { border-radius: 0 3px 3px 0; }
+.rcn-size button[aria-pressed="true"] { background: #dbeafe; font-weight: 700; }
+.rcn-grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #6090c8 50%, #6090c8 58%, transparent 58%, transparent 68%, #6090c8 68%, #6090c8 76%, transparent 76%, transparent 86%, #6090c8 86%, #6090c8 94%, transparent 94%); }
+.rcn-tall > .rcn-grip { position: sticky; align-self: flex-end; margin: -12px -6px -6px 0; }
+.rcn-grip:focus-visible { outline: 2px solid #6090c8; }
 .rcn-outliner-toolbar {
   display: flex;
   align-items: center;
@@ -694,7 +845,7 @@ const CSS = `
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  padding-top: 4px;
+  padding: 4px 14px 0 0;
   border-top: 1px solid #e0e0e0;
 }
 .rcn-saved-badge { font-size: 11px; color: #4a9; }
@@ -707,6 +858,21 @@ const CSS = `
 .rcn-count-boxes { color: #666; border-color: #bbb; font-weight: 400; }
 .rcn-count-all { color: #15803d; border-color: #15803d; font-weight: 600; }
 .rcn-node-done .rcn-node-text { color: #666; }
+/* Highlights and their colors, as in MORE. */
+.rcn-outliner-root mark { color: inherit; }
+.rcn-hl { display: inline-flex; }
+.rcn-hl-main { border-radius: 3px 0 0 3px; border-right: none; }
+.rcn-hl-main span { padding: 0 4px; font-weight: 700; }
+.rcn-hl-more { border-radius: 0 3px 3px 0; padding: 2px 5px; }
+.rcn-hl-colors { width: 226px; margin-top: 6px; padding: 7px; background: #fff; border: 1px solid #6090c8; border-radius: 3px; font-size: 11px; color: #111; }
+.rcn-hl-standard { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; }
+.rcn-hl-standard button { border: 2px solid transparent; border-radius: 3px; font: inherit; font-weight: 600; padding: 3px; color: #111; cursor: pointer; }
+.rcn-hl-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
+.rcn-hl-grid button { height: 18px; padding: 0; border: 2px solid transparent; border-radius: 3px; cursor: pointer; }
+.rcn-hl-standard button:hover, .rcn-hl-grid button:hover, .rcn-hl-colors .rcn-hl-on { border-color: #1e293b; }
+.rcn-hl-last { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.rcn-hl-last label { display: flex; align-items: center; gap: 5px; }
+.rcn-hl-last input { width: 34px; height: 20px; padding: 0; }
 .rcn-clone { color: #7c3aed; font-size: 11px; }
 .rcn-notice { font-size: 11px; color: #92400e; background: #fff7ed; padding: 0 5px; border-radius: 3px; }
 .rcn-keys-hint { font-size: 11px; color: #888; cursor: help; margin-left: auto; }

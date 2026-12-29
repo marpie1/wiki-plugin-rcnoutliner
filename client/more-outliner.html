@@ -230,6 +230,8 @@
         /* Print: show all slides, one per page */
         @media print {
             .print-all-slides .slide { display: block !important; }
+            /* Printing from the slides prints the slides, not the outline behind them. */
+            :has(> .presentation-mode.active) > :not(.presentation-mode) { display: none !important; }
         }
         .presentation-controls { background: rgba(26, 20, 16, 0.95); padding: 1rem 2rem; display: flex; justify-content: space-between; align-items: center; border-top: 2px solid var(--accent); }
         .nav-btn { background: var(--accent); color: white; border: none; padding: 0.75rem 1.5rem; cursor: pointer; transition: all 0.2s; text-transform: uppercase; font-weight: 600; }
@@ -866,6 +868,112 @@
   }
 
   function dropHighlight(html) { return String(html || '').replace(/<\/?mark\b[^>]*>/gi, ''); }
+
+  // The rest of the highlight rules work on a page's own elements, so they need a browser.
+
+  var HIGHLIGHTS = [['Yellow', '#fff176'], ['Green', '#c5e1a5'], ['Blue', '#b3e5fc'], ['Pink', '#f8bbd0'], ['Orange', '#ffcc80'], ['Purple', '#e1bee7']];
+  function hslHex(h, s, l) {
+    return '#' + [0, 8, 4].map(function (n) {
+      var k = (n + h / 30) % 12;
+      return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+    }).join('');
+  }
+  // The full palette: ten colors across, five strengths down, pale to deep.
+  var HL_PALETTE = [];
+  [0.9, 0.8, 0.68, 0.5, 0.33].forEach(function (l) { [0, 25, 42, 56, 85, 140, 178, 208, 265, 320].forEach(function (h) { HL_PALETTE.push(hslHex(h, 0.9, l)); }); });
+
+  function hexOf(css) {
+    var m = String(css || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/);
+    if (m) return m[4] !== undefined && parseFloat(m[4]) === 0 ? '' : '#' + [m[1], m[2], m[3]].map(function (v) { return (+v).toString(16).padStart(2, '0'); }).join('');
+    return /^#[0-9a-f]{6}$/i.test(css) ? css.toLowerCase() : '';
+  }
+  // On a deep color the words turn white, so they can still be read.
+  function markCss(color) {
+    var c = [1, 3, 5].map(function (i) { return parseInt(color.slice(i, i + 2), 16) / 255; }).map(function (v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 'background-color:' + color + (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] < 0.18 ? ';color:#ffffff' : '');
+  }
+  function textNodesOf(el) { var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) out.push(w.currentNode); return out; }
+
+  // The highlights in an element, counted in characters: [{ from, to, color }]
+  function readMarks(el) {
+    var at = 0, marks = [];
+    textNodesOf(el).forEach(function (t) {
+      var color = '';
+      for (var p = t.parentNode; p && p !== el && !color; p = p.parentNode) color = hexOf(p.style && p.style.backgroundColor);
+      if (color) marks = paintMarks(marks, at, at + t.length, color);
+      at += t.length;
+    });
+    return marks;
+  }
+  // Put exactly these highlights on an element's words. Bold, links and the rest stay as they are.
+  function writeMarks(el, marks) {
+    Array.from(el.querySelectorAll('mark, [style*="background"]')).forEach(function (m) {
+      if (m.tagName !== 'MARK') { m.style.removeProperty('background-color'); m.style.removeProperty('background'); if (!m.getAttribute('style')) m.removeAttribute('style'); }
+      if (m.tagName === 'MARK' || (m.tagName === 'SPAN' && !m.attributes.length)) m.replaceWith.apply(m, Array.from(m.childNodes));
+    });
+    el.normalize();
+    var at = 0;
+    textNodesOf(el).forEach(function (t) {
+      var start = at, end = at += t.length;
+      marks.filter(function (m) { return m.from < end && m.to > start; }).reverse().forEach(function (m) {   // from the back, so the front keeps its place
+        var a = Math.max(m.from, start) - start, b = Math.min(m.to, end) - start;
+        var piece = a > 0 ? t.splitText(a) : t;
+        if (b - a < piece.length) piece.splitText(b - a);
+        var mark = document.createElement('mark');
+        mark.setAttribute('style', markCss(m.color));
+        piece.replaceWith(mark); mark.appendChild(piece);
+      });
+    });
+  }
+  function paintHtml(html, marks) {
+    if (!marks || !marks.length) return html;
+    var d = document.createElement('div');
+    d.innerHTML = html; writeMarks(d, marks);
+    return d.innerHTML;
+  }
+  // The chosen words inside an element, counted in characters; null when none are chosen there.
+  function rangeIn(el) {
+    var sel = window.getSelection();
+    if (!sel.rangeCount || sel.isCollapsed) return null;
+    var r = sel.getRangeAt(0);
+    if (!el.contains(r.startContainer) || !el.contains(r.endContainer)) return null;
+    var b = document.createRange(); b.selectNodeContents(el); b.setEnd(r.startContainer, r.startOffset);
+    var from = b.toString().length, to = from + r.toString().length;
+    return to > from ? { from: from, to: to } : null;
+  }
+  function chooseIn(el, from, to) {
+    var r = document.createRange(), at = 0, begun = false, nodes = textNodesOf(el);
+    for (var i = 0; i < nodes.length; i++) {
+      var t = nodes[i];
+      if (!begun && from < at + t.length) { r.setStart(t, from - at); begun = true; }
+      if (begun && to <= at + t.length) { r.setEnd(t, to - at); break; }
+      at += t.length;
+    }
+    if (begun) { var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+  }
+
+  // Highlight what was chosen. t: { kind: 'line' or 'comment', id, from, to } for words, or
+  // { kind: 'lines', ids } for whole lines. color null takes the highlight off; with toggle,
+  // the same color a second time takes it off too. Nothing to highlight: the same outline back.
+  function highlightIn(nodes, t, color, toggle) {
+    var allIn = function (marks, from, to) { return marks.some(function (m) { return m.from <= from && m.to >= to && m.color === color; }); };
+    // An id read off the page is text; an old outline can have numbers for ids.
+    var get = function (id) { var hit = null; walk(nodes, function (n) { if (String(n.id) === String(id)) hit = n; }); return hit; };
+    if (t.kind === 'comment') {
+      var c = get(t.id);
+      if (!c) return nodes;
+      return setCommentHighlight(nodes, c.id, t.from, t.to, !color || (toggle && allIn(c.commentMarks || [], t.from, t.to)) ? null : color);
+    }
+    var lines = (t.kind === 'line' ? [t.id] : t.ids).map(get).filter(function (n) { return n && n.type !== 'image'; }).map(function (n) {
+      var d = document.createElement('div'); d.innerHTML = n.text || '';
+      return { id: n.id, d: d, marks: readMarks(d), from: t.kind === 'line' ? t.from : 0, to: t.kind === 'line' ? t.to : d.textContent.length };
+    }).filter(function (l) { return l.to > l.from; });
+    var off = !color || (toggle && lines.every(function (l) { return allIn(l.marks, l.from, l.to); }));
+    return lines.reduce(function (next, l) {
+      writeMarks(l.d, paintMarks(l.marks, l.from, l.to, off ? null : color));
+      return setText(next, l.id, l.d.innerHTML);
+    }, nodes);
+  }
 
   // ── New lines, split and join ────────────────────────────────────────────
 
@@ -2441,6 +2549,8 @@
     addLoop: addLoop, setLoop: setLoop, removeLoop: removeLoop, loopsAsComments: loopsAsComments,
     fromFedWikiPage: fromFedWikiPage, toFedWikiPage: toFedWikiPage, wikiSlug: wikiSlug,
     paintMarks: paintMarks, moveMarks: moveMarks, setCommentHighlight: setCommentHighlight, dropHighlight: dropHighlight,
+    HIGHLIGHTS: HIGHLIGHTS, HL_PALETTE: HL_PALETTE, hexOf: hexOf, markCss: markCss, readMarks: readMarks, writeMarks: writeMarks, paintHtml: paintHtml,
+    rangeIn: rangeIn, chooseIn: chooseIn, highlightIn: highlightIn,
     wikiInlineToHtml: wikiInlineToHtml, htmlToWikiInline: htmlToWikiInline
   };
   root.MoreCore = api;
@@ -2660,61 +2770,8 @@
         };
 
         // ── Highlights ──────────────────────────────────────────────────
-        const HIGHLIGHTS = [['Yellow', '#fff176'], ['Green', '#c5e1a5'], ['Blue', '#b3e5fc'], ['Pink', '#f8bbd0'], ['Orange', '#ffcc80'], ['Purple', '#e1bee7']];
-        const hslHex = (h, s, l) => '#' + [0, 8, 4].map(n => {
-            const k = (n + h / 30) % 12;
-            return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
-        }).join('');
-        // The full palette: ten colors across, five strengths down, pale to deep.
-        const HL_PALETTE = [0.9, 0.8, 0.68, 0.5, 0.33].flatMap(l => [0, 25, 42, 56, 85, 140, 178, 208, 265, 320].map(h => hslHex(h, 0.9, l)));
-        const hexOf = (css) => {
-            const m = String(css || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/);
-            if (m) return m[4] !== undefined && parseFloat(m[4]) === 0 ? '' : '#' + [m[1], m[2], m[3]].map(v => (+v).toString(16).padStart(2, '0')).join('');
-            return /^#[0-9a-f]{6}$/i.test(css) ? css.toLowerCase() : '';
-        };
-        // On a deep color the words turn white, so they can still be read.
-        const markCss = (color) => {
-            const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
-            return `background-color:${color}` + (0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18 ? ';color:#ffffff' : '');
-        };
-        const textNodesOf = (el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) out.push(w.currentNode); return out; };
-        // The highlights in an element, counted in characters: [{ from, to, color }]
-        const readMarks = (el) => {
-            let at = 0, marks = [];
-            textNodesOf(el).forEach(t => {
-                let color = '';
-                for (let p = t.parentNode; p && p !== el && !color; p = p.parentNode) color = hexOf(p.style && p.style.backgroundColor);
-                if (color) marks = C.paintMarks(marks, at, at + t.length, color);
-                at += t.length;
-            });
-            return marks;
-        };
-        // Put exactly these highlights on an element's words. Bold, links and the rest stay as they are.
-        const writeMarks = (el, marks) => {
-            [...el.querySelectorAll('mark, [style*="background"]')].forEach(m => {
-                if (m.tagName !== 'MARK') { m.style.removeProperty('background-color'); m.style.removeProperty('background'); if (!m.getAttribute('style')) m.removeAttribute('style'); }
-                if (m.tagName === 'MARK' || (m.tagName === 'SPAN' && !m.attributes.length)) m.replaceWith(...m.childNodes);
-            });
-            el.normalize();
-            let at = 0;
-            textNodesOf(el).forEach(t => {
-                const start = at, end = at += t.length;
-                marks.filter(m => m.from < end && m.to > start).reverse().forEach(m => {   // from the back, so the front keeps its place
-                    const a = Math.max(m.from, start) - start, b = Math.min(m.to, end) - start;
-                    const piece = a > 0 ? t.splitText(a) : t;
-                    if (b - a < piece.length) piece.splitText(b - a);
-                    const mark = document.createElement('mark');
-                    mark.setAttribute('style', markCss(m.color));
-                    piece.replaceWith(mark); mark.appendChild(piece);
-                });
-            });
-        };
-        const paintHtml = (html, marks) => {
-            if (!marks || !marks.length) return html;
-            const d = document.createElement('div');
-            d.innerHTML = html; writeMarks(d, marks);
-            return d.innerHTML;
-        };
+        // The colors and the rules for putting them on are in the shared core, so the wiki item works the same way.
+        const { HIGHLIGHTS, HL_PALETTE, hexOf, markCss, writeMarks, paintHtml, rangeIn, chooseIn } = C;
         // A copy of the outline with every highlight taken off. The outline itself is not touched.
         const withoutHighlights = (nodes) => {
             const t = C.copy(nodes);
@@ -2726,26 +2783,6 @@
         };
         // A comment as HTML for print, HTML and wiki pages, with its highlights.
         const commentHtml = (node) => paintHtml(C.escapeHtml(node.comment.trim()), C.moveMarks(node.commentMarks, node.comment, node.comment.trim()));
-        // The chosen words inside an element, counted in characters; null when none are chosen there.
-        const rangeIn = (el) => {
-            const sel = window.getSelection();
-            if (!sel.rangeCount || sel.isCollapsed) return null;
-            const r = sel.getRangeAt(0);
-            if (!el.contains(r.startContainer) || !el.contains(r.endContainer)) return null;
-            const b = document.createRange(); b.selectNodeContents(el); b.setEnd(r.startContainer, r.startOffset);
-            const from = b.toString().length, to = from + r.toString().length;
-            return to > from ? { from, to } : null;
-        };
-        const chooseIn = (el, from, to) => {
-            const r = document.createRange(); let at = 0, begun = false;
-            for (const t of textNodesOf(el)) {
-                if (!begun && from < at + t.length) { r.setStart(t, from - at); begun = true; }
-                if (begun && to <= at + t.length) { r.setEnd(t, to - at); break; }
-                at += t.length;
-            }
-            if (begun) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
-        };
-
         const linkifyText = (text) => {
             const safe = (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             return safe.replace(/(https?:\/\/[^\s]+)/g, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
@@ -3707,30 +3744,16 @@
                 if (r) return host.matches('.node-editor') ? { kind: 'line', id: host.dataset.nodeId, ...r } : { kind: 'comment', id: host.dataset.commentId, ...r };
                 return selected.length ? { kind: 'lines', ids: selected.slice() } : null;
             };
-            const nodeOf = (id) => { let hit = null; C.walk(outline, n => { if (String(n.id) === String(id)) hit = n; }); return hit; };
-            const allIn = (marks, from, to, color) => marks.some(m => m.from <= from && m.to >= to && m.color === color);
             // color null takes the highlight off. toggle: the same color a second time takes it off too.
             const highlight = (color, target, toggle) => {
                 const t = target || highlightTarget();
                 if (!t) { say('Choose some words first, or pick whole lines at their left edge.'); return; }
                 if (color) { setHlColor(color); try { localStorage.setItem('more-highlight', color); } catch (e) {} }
-                if (t.kind === 'comment') {
-                    const n = nodeOf(t.id); if (!n) return;
-                    const off = !color || (toggle && allIn(n.commentMarks || [], t.from, t.to, color));
-                    commit(C.setCommentHighlight(outline, n.id, t.from, t.to, off ? null : color), 'h' + n.id);
-                    const box = document.activeElement;
-                    if (box && box.matches('textarea.node-comment')) box.blur();     // the highlight shows on the finished comment
-                    return;
-                }
-                const lines = (t.kind === 'line' ? [t.id] : t.ids).map(nodeOf).filter(n => n && n.type !== 'image').map(n => {
-                    const d = document.createElement('div'); d.innerHTML = n.text || '';
-                    return { n, d, marks: readMarks(d), from: t.kind === 'line' ? t.from : 0, to: t.kind === 'line' ? t.to : d.textContent.length };
-                }).filter(l => l.to > l.from);
-                if (!lines.length) return;
-                const off = !color || (toggle && lines.every(l => allIn(l.marks, l.from, l.to, color)));
-                let next = outline;
-                lines.forEach(l => { writeMarks(l.d, C.paintMarks(l.marks, l.from, l.to, off ? null : color)); next = C.setText(next, l.n.id, l.d.innerHTML); });
-                commit(next, 'h' + lines.map(l => l.n.id).join());
+                const next = C.highlightIn(outline, t, color, toggle);
+                if (next === outline) return;
+                commit(next, 'h' + (t.kind === 'lines' ? t.ids.join() : t.id));
+                const box = document.activeElement;
+                if (t.kind === 'comment' && box && box.matches('textarea.node-comment')) box.blur();     // the highlight shows on the finished comment
                 if (t.kind === 'line') setTimeout(() => {
                     const el = document.querySelector(`.node-editor[data-node-id="${CSS.escape(String(t.id))}"]`);
                     if (el && document.activeElement === el) chooseIn(el, t.from, t.to);
@@ -4300,7 +4323,7 @@ ${body}
                 const slides = [];
                 const MAX = 6;
                 const collect = (nodes, depth, maxDepth, out) => nodes.forEach(n => {
-                    out.push({ id: n.id, text: n.text, box: C.lineSign(n), comment: n.comment, level: depth });
+                    out.push({ id: n.id, text: n.text, box: C.lineSign(n), comment: n.comment, commentMarks: n.commentMarks, level: depth });
                     if (depth < maxDepth && n.children && n.children.length) collect(n.children, depth + 1, maxDepth, out);
                 });
                 (hoistedNode ? hoistedNode.children : outline).forEach(node => {
@@ -4308,8 +4331,8 @@ ${body}
                     const items = [];
                     collect(node.children || [], 1, presentationDepth - 1 || 1, items);
                     if (presentationDepth === 1) items.length = 0;
-                    if (items.length <= MAX) slides.push({ id: node.id, title: node.text, comment: node.comment, items, isContinuation: false });
-                    else for (let i = 0; i < items.length; i += MAX) slides.push({ id: node.id, title: node.text, comment: node.comment, items: items.slice(i, i + MAX), isContinuation: i > 0, hasMore: i + MAX < items.length });
+                    if (items.length <= MAX) slides.push({ id: node.id, title: node.text, comment: node.comment, commentMarks: node.commentMarks, items, isContinuation: false });
+                    else for (let i = 0; i < items.length; i += MAX) slides.push({ id: node.id, title: node.text, comment: node.comment, commentMarks: node.commentMarks, items: items.slice(i, i + MAX), isContinuation: i > 0, hasMore: i + MAX < items.length });
                 });
                 return slides;
             };
@@ -4819,7 +4842,7 @@ ${body}
                                     {showNotes && [slide, ...slide.items].some(s => s.comment && s.comment.trim()) && (
                                         <div className="speaker-notes">
                                             <div className="speaker-notes-head">Speaker notes (from the comments)</div>
-                                            {[slide, ...slide.items].filter(s => s.comment && s.comment.trim()).map(s => <p key={s.id}><b>{C.plain(s.text || s.title)}:</b> {s.comment}</p>)}
+                                            {[slide, ...slide.items].filter(s => s.comment && s.comment.trim()).map(s => <p key={s.id}><b>{C.plain(s.text || s.title)}:</b> <span dangerouslySetInnerHTML={{ __html: commentHtml(s) }} /></p>)}
                                         </div>
                                     )}
                                 </div>
